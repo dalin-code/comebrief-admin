@@ -101,3 +101,9 @@ jobs:
       # 这些错误全是 string 与 number，typecheck 一条都看不见。
       - name: Growth checks
         run: npm run check:growth
+
+      # Telegram 频道同步：链接与 UTM / 消息体（含 4096 截断）/ 摘要降级 /
+      # 去重标记的键名（写错 = 每次保存都在频道里多一条，且**毫无报错**）/
+      # 没配 token 时必须「安静跳过」。fetch 被替换成记录器，不联网。
+      - name: Telegram sync checks
+        run: npm run check:telegram

@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server'
 import { getSupabaseAdminClient } from '@/lib/supabaseAdmin'
 import { SITE_URL, pushPublishedRows, pushUrls, type PushResult } from '@/lib/indexPush'
+import { publishRowsToTelegram, type TelegramBatchResult } from '@/lib/telegram'
 
 /**
  * 定时发布引擎（P0）
@@ -205,6 +206,38 @@ async function run(req: NextRequest, dry: boolean) {
     }
   }
 
+  /**
+   * Telegram 旁路：把刚变成「已发布」的 Brief / Quiz 推一条到频道 @comebrief。
+   *
+   * 为什么放在 cron 里而不是只靠后台保存：定时发布的稿子是**机器**翻正的，
+   * 没有任何人点过保存按钮 —— 不在这里推，定时发的内容就永远进不了频道。
+   *
+   * stories 不推（没有稳定的公开详情页策略，`publishRowsToTelegram` 也会拒）。
+   * 不配 TELEGRAM_* 时整段空跑，`configured: false` 会出现在响应里。
+   * 整段 try/catch：频道推失败绝不能把「定时发布成功」判成失败。
+   */
+  let telegram: Record<string, TelegramBatchResult> | null = null
+  if (!dry && total > 0) {
+    try {
+      const entries = await Promise.all(
+        results
+          .filter((r) => r.ok && r.table !== 'stories' && (r.published?.length || 0) > 0)
+          .map(async (r) => {
+            const batch = await publishRowsToTelegram(
+              admin.client,
+              r.table as 'articles' | 'quizzes',
+              r.published || []
+            )
+            return [r.table, batch] as const
+          })
+      )
+      telegram = Object.fromEntries(entries)
+      console.log('[cron-publish] telegram', JSON.stringify(telegram))
+    } catch (e: any) {
+      console.error('[cron-publish] telegram threw:', e?.message || e)
+    }
+  }
+
   return Response.json({
     ok: errors.length === 0,
     dry,
@@ -214,6 +247,7 @@ async function run(req: NextRequest, dry: boolean) {
     results,
     errors,
     indexnow,
+    telegram,
   })
 }
 

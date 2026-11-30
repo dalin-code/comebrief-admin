@@ -25,6 +25,8 @@ import GrowthPanel, {
   draftToContentFields,
   type GrowthDraft,
 } from '@/app/admin/_components/growth/GrowthPanel'
+import { autoSyncToTelegram } from '@/app/admin/_components/telegram/actions'
+import { telegramMarkerOf } from '@/lib/telegram'
 
 /**
  * 一次翻译多少汉字。
@@ -234,6 +236,16 @@ function EditorContentComponent() {
   const [growthOpen, setGrowthOpen] = useState(false)
   /** 前台地址（AI 起草拼社媒链接用）。 */
   const [growthUrl, setGrowthUrl] = useState('');
+  /**
+   * Telegram 频道同步态：
+   *   · telegramSyncedAt = `raw_data.telegram_synced_at`（有值 = 频道里已有这条）；
+   *   · savedId = 新建文章保存后回读到的 id（手动按钮要用它定位这一行）；
+   *   · loadedStatusRef = 打开页面时库里的状态 —— 只有「草稿/定时 → 已发布」这一次
+   *     转变才自动推频道，改错别字再保存不会重复发。
+   */
+  const [telegramSyncedAt, setTelegramSyncedAt] = useState('')
+  const [savedId, setSavedId] = useState(articleId || '')
+  const loadedStatusRef = useRef('')
   const [composerOpen, setComposerOpen] = useState(false);
   const [storyCombo, setStoryCombo] = useState<any>({ length: 1500 });
   const [publishGuard, setPublishGuard] = useState(false);
@@ -522,6 +534,9 @@ function EditorContentComponent() {
             setTranslatedAt(data.translated_at || null);
             setZhUpdatedAt(data.zh_updated_at || null);
             setSlug(data.slug || '');
+            // 频道同步态：已同步时间给按钮显示；打开时的状态决定要不要自动推
+            setTelegramSyncedAt(telegramMarkerOf(data.raw_data)?.syncedAt || '');
+            loadedStatusRef.current = String(data.status || '');
             // SEO / GEO 物料：SQL 52 之前读不到这些键，draftFromRow 一律当空
             setGrowthDraft(draftFromRow(data));
             setGrowthUrl(contentPathFor('articles', data.slug || data.id || ''));
@@ -1414,13 +1429,24 @@ function EditorContentComponent() {
         : buildArticleSlug(draft.titleEn) ||
           `post-${Date.now().toString(36)}${Math.random().toString(36).substring(2, 5)}`;
 
+      /**
+       * 写库。`.select('id')` 回读主键：新建文章之后，「同步到 Telegram」按钮
+       * 与「再发一次」都要靠它定位这一行（新文章的 slug 是这次才生成的，
+       * state 里的 `slug` 还停在空值）。articles 有公开读策略，回读不会被拒。
+       */
       const writeArticle = async (body: any) => {
-        if (articleId) return await supabase.from('articles').update(body).eq('id', articleId);
-        return await supabase.from('articles').insert({
-          ...body,
-          slug: newSlug,
-          published_at: postStatus === 'published' ? currentIsoTime : null,
-        });
+        if (articleId) {
+          return await supabase.from('articles').update(body).eq('id', articleId).select('id').maybeSingle();
+        }
+        return await supabase
+          .from('articles')
+          .insert({
+            ...body,
+            slug: newSlug,
+            published_at: postStatus === 'published' ? currentIsoTime : null,
+          })
+          .select('id')
+          .maybeSingle();
       };
 
       // 先按新结构写；如果线上还没跑 45 号迁移（articles.categories 不存在），
@@ -1465,6 +1491,8 @@ function EditorContentComponent() {
         writeResult = await writeArticle(next);
       }
       if (writeResult.error) throw writeResult.error;
+      const savedArticleId = String((writeResult as any)?.data?.id || articleId || '');
+      if (savedArticleId && savedArticleId !== savedId) setSavedId(savedArticleId);
 
       // 文章先落库，**再**补话题（顺序不能反：先补话题再写文章，中途失败就会
       // 留下「后台矩阵有、文章没有」的孤儿话题 —— 见 upsertCategories 的注释）。
@@ -1487,6 +1515,21 @@ function EditorContentComponent() {
       } else {
         showToast('新热点文章已全盘发布上线！🚀', 'success');
       }
+      /**
+       * 频道自动同步：只在「这次保存把文章变成已发布」时推一条。
+       *
+       * 判据是「打开页面时库里不是 published」——已发布的文章改个错别字再保存，
+       * 不该在频道里再冒一条。intent 是 fire-and-forget：最长 8 秒，不能挡着跳转；
+       * 服务端还会按 `raw_data.telegram_synced_at` 再去一次重。
+       */
+      if (postStatus === 'published' && loadedStatusRef.current !== 'published') {
+        autoSyncToTelegram({
+          type: 'brief',
+          id: savedArticleId || undefined,
+          slug: savedArticleId ? undefined : slug || newSlug || undefined,
+        })
+      }
+
       setTimeout(() => router.push('/admin/trends'), categoriesDropped ? 2800 : 1200);
 
       await pingFrontendRevalidate(token);
@@ -1752,6 +1795,11 @@ function EditorContentComponent() {
                   body={htmlToPlainText(getEnBody()).slice(0, 6000)}
                   url={growthUrl}
                   disabled={saving}
+                  // 频道分发：id 优先（新建文章保存后才有），没有就用 slug
+                  telegramType="brief"
+                  telegramId={savedId || articleId || undefined}
+                  telegramSlug={slug || undefined}
+                  telegramSyncedAt={telegramSyncedAt}
                 />
                 <p className="mt-4 text-[9px] leading-relaxed text-slate-400 font-medium text-left">
                   这些字段跟着顶部的保存按钮一起落库，不需要单独保存。

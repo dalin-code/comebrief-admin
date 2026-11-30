@@ -6,6 +6,7 @@
  *        CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN —— AI 封面（Workers AI）
  *        GROQ_API_KEY —— Groq 供应商（选填；写 `groq:模型` 时才用得上）
  *        SILICONFLOW_API_KEY —— 硅基流动供应商（选填；写 `siliconflow:模型` 时才用得上，只认 .com 国际站）
+ *        TELEGRAM_BOT_TOKEN / TELEGRAM_CHANNEL_ID —— 频道同步（选填；缺了只是不推频道，见 docs/telegram-sync.md）
  *   ② GitHub Actions 的仓库 Secret：CRON_SECRET（与 ① 同值，靠 gh CLI 写入）
  *
  * 为什么非配不可：
@@ -62,19 +63,31 @@ const KEY_CF_ACCOUNT = 'CLOUDFLARE_ACCOUNT_ID'
 const KEY_CF_TOKEN = 'CLOUDFLARE_API_TOKEN'
 const KEY_GROQ = 'GROQ_API_KEY'
 const KEY_SILICONFLOW = 'SILICONFLOW_API_KEY'
+const KEY_TELEGRAM_TOKEN = 'TELEGRAM_BOT_TOKEN'
+const KEY_TELEGRAM_CHANNEL = 'TELEGRAM_CHANNEL_ID'
 /**
  * 「线上缺了只少一项能力」的选填变量：有就同步，没有就提示一句，**绝不中断脚本**。
  *   CLOUDFLARE_*  —— AI 生成封面 / 重绘（Workers AI）
  *   GROQ_API_KEY  —— Groq 供应商（环境变量里写 `groq:xxx` 的模型时才需要）
  *   SILICONFLOW_API_KEY —— 硅基流动（写 `siliconflow:xxx` 的模型时才需要；只认国际站 .com）
+ *   TELEGRAM_*    —— 频道自动同步（见 docs/telegram-sync.md）
  */
-const OPTIONAL_LOCAL_KEYS = [KEY_CF_ACCOUNT, KEY_CF_TOKEN, KEY_GROQ, KEY_SILICONFLOW] as const
+const OPTIONAL_LOCAL_KEYS = [
+  KEY_CF_ACCOUNT,
+  KEY_CF_TOKEN,
+  KEY_GROQ,
+  KEY_SILICONFLOW,
+  KEY_TELEGRAM_TOKEN,
+  KEY_TELEGRAM_CHANNEL,
+] as const
 /** 缺了之后「站长会看到什么」—— 提示必须说人话，别只说一句「跳过」 */
 const OPTIONAL_SKIP_HINT: Record<string, string> = {
   [KEY_CF_ACCOUNT]: '线上点「AI 生成」仍会报 Missing env',
   [KEY_CF_TOKEN]: '线上点「AI 生成」仍会报 Missing env',
   [KEY_GROQ]: '线上用不了 groq: 前缀的模型（主模型是 Gemini 的话暂时没影响）',
   [KEY_SILICONFLOW]: '线上用不了 siliconflow: 前缀的模型（主模型是 Gemini 的话暂时没影响）',
+  [KEY_TELEGRAM_TOKEN]: '线上发布不会推 Telegram 频道（后台按钮会提示「没有配置 TELEGRAM_BOT_TOKEN」，不会报错）',
+  [KEY_TELEGRAM_CHANNEL]: '同上：没有频道标识（@comebrief 或 -100xxx）就发不到任何地方',
 }
 /** 全部从 .env.local 抄过去、以 encrypted 写进 Vercel 的变量（CRON_SECRET 单独生成） */
 const LOCAL_ENV_KEYS = [KEY_SERVICE, ...OPTIONAL_LOCAL_KEYS] as const

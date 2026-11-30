@@ -45,6 +45,7 @@ import QuizStudioReview from '@/app/admin/_components/quiz-studio/QuizStudioRevi
 import QuizStudioFront from '@/app/admin/_components/quiz-studio/QuizStudioFront'
 import QuizDetailDrawer from '@/app/admin/_components/quiz-studio/QuizDetailDrawer'
 import IndexNowButton from '@/app/admin/_components/IndexNowButton'
+import { autoSyncToTelegram } from '@/app/admin/_components/telegram/actions'
 
 const TABS: Array<{ id: StudioScreen; label: string; sub: string }> = [
   { id: 'list', label: '列表', sub: 'quizzes' },
@@ -192,6 +193,9 @@ export default function QuizStudioPage() {
         return
       }
       await fetchQuizzes(true)
+      // 频道同步：这是「草稿 → 已发布」的一次真实转变，推一条到 @comebrief。
+      // 不 await（最长 8 秒）；服务端会按 raw_data.telegram_synced_at 去重。
+      autoSyncToTelegram({ type: 'quiz', id: row.id })
       notify('success', '已发布上线')
     })
 
@@ -278,6 +282,10 @@ export default function QuizStudioPage() {
         return false
       }
       await fetchQuizzes(true)
+      // 矩阵里「保存并发布」也是首次上线：同样推一条。已经发布过的卷不再发。
+      if (publish && effectiveStatus(row) !== 'published') {
+        autoSyncToTelegram({ type: 'quiz', id: row.id })
+      }
       notify('success', publish ? '已保存并发布' : '矩阵已保存')
       return true
     } finally {

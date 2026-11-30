@@ -3,6 +3,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Loader2, Plus, Trash2, WandSparkles } from 'lucide-react'
 import { getFreshAccessToken } from '@/lib/clientAuth'
+import TelegramSyncButton from '@/app/admin/_components/telegram/TelegramSyncButton'
+import { formatTelegramTime } from '@/app/admin/_components/telegram/actions'
 import {
   GROWTH_LIMITS,
   SOCIAL_COPY_KEYS,
@@ -143,6 +145,15 @@ type Props = {
   pagePath?: string
   brandSuffix?: string
   disabled?: boolean
+  /**
+   * 内容类型 + 唯一键：给了才会渲染「同步到 Telegram」。
+   * stories 不传（没有稳定的公开详情页策略），面板里那一行直接不出现。
+   */
+  telegramType?: 'brief' | 'quiz'
+  telegramId?: string
+  telegramSlug?: string
+  /** `raw_data.telegram_synced_at`：有值 = 频道里已经有这一条 */
+  telegramSyncedAt?: string
 }
 
 export default function GrowthPanel({
@@ -156,6 +167,10 @@ export default function GrowthPanel({
   pagePath,
   brandSuffix,
   disabled = false,
+  telegramType,
+  telegramId,
+  telegramSlug,
+  telegramSyncedAt,
 }: Props) {
   const [busy, setBusy] = useState(false)
   const [warnings, setWarnings] = useState<string[]>([])
@@ -496,6 +511,29 @@ export default function GrowthPanel({
               </p>
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {scope === 'content' && telegramType ? (
+        <div className="rounded-xl border border-slate-200 p-3">
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-700">Telegram 频道</div>
+              <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                {telegramSyncedAt
+                  ? `已同步过（${formatTelegramTime(telegramSyncedAt)}）。再点会再发一条。`
+                  : '第一次发布时自动推一条；没推成功可以在这里补。'}
+              </div>
+            </div>
+          </div>
+          <TelegramSyncButton
+            type={telegramType}
+            id={telegramId}
+            slug={telegramSlug}
+            syncedAt={telegramSyncedAt}
+            iconSize={13}
+            className="h-9 w-full rounded-xl text-[11px]"
+          />
         </div>
       ) : null}
 

@@ -22,6 +22,8 @@ import GrowthPanel, {
   type GrowthDraft,
 } from "@/app/admin/_components/growth/GrowthPanel";
 import { notifyRevalidate } from "@/app/admin/_components/growth/actions";
+import { autoSyncToTelegram } from "@/app/admin/_components/telegram/actions";
+import { telegramMarkerOf } from "@/lib/telegram";
 import { DEFAULT_CATEGORY, QUIZ_CATEGORIES } from "@/lib/quizPack";
 // --- 🚀 AURA 核心：WebP 转码转码引擎 ---
 const compressAndConvertToWebP = (file: File): Promise<File> => {
@@ -121,6 +123,19 @@ function QuizEditorContent() {
   const [growthDraft, setGrowthDraft] = useState<GrowthDraft>(EMPTY_GROWTH_DRAFT);
   /** 前台地址（AI 起草要它来拼社媒链接）；新建时为空，保存前不推前台。 */
   const [growthUrl, setGrowthUrl] = useState('');
+  /**
+   * Telegram 频道的三样「同步态」：
+   *   · telegramSyncedAt：`raw_data.telegram_synced_at`，有值 = 频道里已经有这条；
+   *   · savedSlug：按钮的备用键（没有 id 时用 slug 定位这一行）；
+   *   · loadedStatusRef：打开页面时库里的状态。只有「草稿/定时 → 已发布」这一次
+   *     转变才自动推频道，否则每次点「更新」都会去调一次接口（虽然服务端会去重，
+   *     但没必要让每次保存都多一个网络往返）。
+   */
+  const [telegramSyncedAt, setTelegramSyncedAt] = useState('');
+  const [savedSlug, setSavedSlug] = useState('');
+  const loadedStatusRef = useRef('');
+  /** 新建时保存成功才有 id（`editId` 只覆盖「编辑已有」这一半）。 */
+  const [savedId, setSavedId] = useState(editId || '');
 
 
   const showToast = (msg: string, type: 'success' | 'error') => {
@@ -191,6 +206,10 @@ useEffect(() => {
         // SEO / GEO 物料：缺列（SQL 52 还没跑）时读不到这些键，draftFromRow 会把它们当空 —— 面板照样能用
         setGrowthDraft(draftFromRow(data));
         setGrowthUrl(contentPathFor('quizzes', data?.slug || data?.id || ''));
+        // 频道同步态：已同步过的时间给按钮显示；打开时的状态决定「要不要自动推」
+        setTelegramSyncedAt(telegramMarkerOf(data?.raw_data)?.syncedAt || '');
+        setSavedSlug(String(data?.slug || ''));
+        loadedStatusRef.current = String(data?.status || '');
       } catch (err) {
         console.error("Fetch quiz error:", err);
         showToast("Failed to load quiz data. Please check your connection.", "error");
@@ -350,12 +369,30 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       let current: any = { ...payload };
       let saved = false;
       let lastError: any = null;
+      /**
+       * 本次保存后这一行的 id。
+       *
+       * 必须是**局部变量**：`setSavedId()` 要等下一次渲染才读到，而下面「自动推
+       * Telegram」就在同一个 tick 里跑 —— 读 state 会读到旧值（新建时是空串），
+       * 表现是「明明发布成功了，频道却没收到」。
+       */
+      let savedRowId = editId || '';
       for (let i = 0; i < 12; i++) {
+        // 新建时回读 id：后面「自动推 Telegram」要用它定位这一行（没有 id 只能靠
+        // slug，而新卷的 slug 可能是空的）。回读失败不影响保存 —— 见下面那一段兜底。
         const res = editId
           ? await supabase.from('quizzes').update(current).eq('id', editId)
-          : await supabase.from('quizzes').insert([current]);
+          : await supabase.from('quizzes').insert([current]).select('id').maybeSingle();
 
-        if (!res.error) { saved = true; break; }
+        if (!res.error) {
+          saved = true;
+          const insertedId = String((res as any)?.data?.id || '');
+          if (insertedId) {
+            savedRowId = insertedId;
+            setSavedId(insertedId);
+          }
+          break;
+        }
 
         lastError = res.error;
         const msg = String(res.error.message || '');
@@ -370,11 +407,34 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         }
         break;
       }
+      if (!saved && !editId) {
+        // insert().select() 在某些项目的 RLS 下会被拒（写策略给了、SELECT 策略没给）。
+        // 退回不带回读的插入：稿子必须存下去，这次只是拿不到 id（自动同步会跳过，
+        // 站长可以在 SEO 面板里手动点一次）。
+        const retry = await supabase.from('quizzes').insert([current]);
+        if (!retry.error) saved = true;
+      }
       if (!saved) throw lastError || new Error('save failed');
 
       // 保存成功后再刷前台缓存。刷新失败不影响保存结果 —— 前台会退回 ≤60s 的 ISR，
       // 所以提示只说「最迟 60 秒可见」，不把刷新失败说成保存失败。
       const revalidate = await notifyRevalidate();
+
+      /**
+       * 频道自动同步：只在「这次保存把内容变成已发布」时推。
+       *
+       * 判据是「打开页面时库里不是 published」——已发布的内容改个错别字再保存，
+       * 不该在频道里再冒一条。不 await：最长 8 秒，不能挡着跳转；服务端还会按
+       * `raw_data.telegram_synced_at` 再去一次重。
+       */
+      if (isLive && loadedStatusRef.current !== 'published') {
+        autoSyncToTelegram({
+          type: 'quiz',
+          id: savedRowId || undefined,
+          slug: savedSlug || savedRowId || undefined,
+        });
+      }
+
       showToast(
         `${postStatus === 'published' ? "已发布上线" : postStatus === 'scheduled' ? "已排入定时队列" : "草稿已保存"}${
           revalidate.ok ? ' · 前台缓存已刷新' : ' · 前台最迟 60 秒可见'
@@ -502,6 +562,11 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
                   body={quizOutline}
                   url={growthUrl}
                   disabled={isSaving}
+                  // 频道分发：id 优先（新建保存后才有），没有就用 slug
+                  telegramType="quiz"
+                  telegramId={savedId || editId || undefined}
+                  telegramSlug={savedSlug || undefined}
+                  telegramSyncedAt={telegramSyncedAt}
                 />
               </div>
               <p className="px-4 text-[11px] leading-relaxed text-slate-400">
