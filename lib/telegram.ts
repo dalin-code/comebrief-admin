@@ -295,6 +295,31 @@ export function telegramChannelLabel(): string {
   return telegramConfig().channel || '@comebrief'
 }
 
+/**
+ * token 的「形状」自检：`123456789:AAHdqTcv…`（纯数字 ID + 冒号 + 35 位字符）。
+ *
+ * 为什么要在发请求前先看形状：少粘了 `数字ID:` 那一半时，Telegram **不会**回 401，
+ * 而是直接 404 `Not Found` —— 那句话完全看不出「是你少复制了一半」，只会在后台
+ * 变成一个看起来像「接口没了」的报错。这里提前说清楚，一个请求都不用发。
+ *
+ * 返回空串 = 形状没问题（真正的有效性只有 getMe 才知道，见 scripts/telegram-probe.mts）。
+ */
+export function telegramTokenShapeProblem(token: unknown): string {
+  const value = cleanEnv(token)
+  if (!value) return ''
+  const cut = value.indexOf(':')
+  if (cut <= 0) {
+    return 'TELEGRAM_BOT_TOKEN 少了前半段：完整形式是「数字ID:35位字符」（@BotFather 里那一整行，冒号前面的数字也要复制）'
+  }
+  if (!/^\d+$/.test(value.slice(0, cut))) {
+    return 'TELEGRAM_BOT_TOKEN 冒号前面应该是纯数字的机器人 ID，现在是别的字符 —— 大概是复制的时候串行了'
+  }
+  if (value.slice(cut + 1).length < 20) {
+    return 'TELEGRAM_BOT_TOKEN 冒号后面那半段太短（正常 35 位）—— 多半没复制完整'
+  }
+  return ''
+}
+
 /* ------------------------------------------------------------------ *
  * 5. 发送
  * ------------------------------------------------------------------ */
@@ -334,6 +359,9 @@ export function describeTelegramError(errorCode: number, description: string): s
   }
   if (errorCode === 429) {
     return '发得太频繁，Telegram 限流了，过一两分钟再试'
+  }
+  if (errorCode === 404) {
+    return `Telegram 说 Not Found：多半是 TELEGRAM_BOT_TOKEN 少了「数字ID:」前半段，其次才是频道用户名写错（原文：${detail || 'Not Found'}）`
   }
   return detail || `Telegram 返回 HTTP ${errorCode}`
 }
@@ -376,6 +404,12 @@ export async function publishToTelegram(input: TelegramPublishInput): Promise<Te
       messageId: null,
       error: '没有 slug / id，拼不出前台链接',
     }
+  }
+  // 形状不对时 Telegram 只会回一句 404 Not Found（不是 401），看不出来是少粘了一半。
+  const shapeProblem = telegramTokenShapeProblem(config.token)
+  if (shapeProblem) {
+    console.error('[telegram] 跳过：', shapeProblem)
+    return { ok: false, skipped: true, url, text, messageId: null, error: shapeProblem }
   }
 
   try {

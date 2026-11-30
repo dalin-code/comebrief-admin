@@ -148,8 +148,21 @@ check('6b 没配时零网络请求', calls.length === 0)
 check('6c 原因里点名缺哪个变量', /TELEGRAM_BOT_TOKEN/.test(notConfigured.error || ''), notConfigured.error)
 check('6d telegramConfig 报出两个缺失项', tg.telegramConfig().missing.length === 2)
 
+/* 6e–6g token 形状自检：少粘一半时 Telegram 只回 404，本机就得拦住 */
+check('6e 正常形状不报错', tg.telegramTokenShapeProblem('123456789:' + 'a'.repeat(35)) === '')
+check(
+  '6f 只有冒号后半段 → 点名缺前半段',
+  /少了前半段/.test(tg.telegramTokenShapeProblem('AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'))
+)
+check(
+  '6g 冒号前不是数字 → 提示串行',
+  /纯数字/.test(tg.telegramTokenShapeProblem('abc:' + 'a'.repeat(35))) && tg.telegramTokenShapeProblem('') === ''
+)
+
 /* 7. 配好之后：发出去的请求长什么样 */
-process.env.TELEGRAM_BOT_TOKEN = '123:TEST'
+// token 必须是「真形状」（纯数字 ID + 冒号 + 35 位），否则会被形状自检挡在本地
+const FAKE_TOKEN = '123456789:TESTTOKENFORTESTSONLY1234567890ABCD'
+process.env.TELEGRAM_BOT_TOKEN = FAKE_TOKEN
 process.env.TELEGRAM_CHANNEL_ID = '@comebrief'
 calls.length = 0
 reply = { status: 200, json: { ok: true, result: { message_id: 99 } } }
@@ -161,7 +174,7 @@ const sent = await tg.publishToTelegram({
 })
 check('7a 成功返回 messageId', sent.ok === true && sent.messageId === 99)
 const call = calls[calls.length - 1]
-check('7b 打到 sendMessage 端点', call.url === 'https://api.telegram.org/bot123:TEST/sendMessage', call.url)
+check('7b 打到 sendMessage 端点', call.url === `https://api.telegram.org/bot${FAKE_TOKEN}/sendMessage`, call.url)
 check('7c chat_id 用频道变量', call.body.chat_id === '@comebrief')
 check('7d 不传 parse_mode（纯文本）', call.body.parse_mode === undefined)
 check(
@@ -175,7 +188,12 @@ reply = { status: 401, json: { ok: false, error_code: 401, description: 'Unautho
 const unauthorized = await tg.publishToTelegram({ type: 'brief', title: 'T', slug: 's' })
 check('8a 401 → ok:false 且不抛错', unauthorized.ok === false && unauthorized.status === 401)
 check('8b 401 的提示指向 BotFather', /BotFather/.test(unauthorized.error || ''), unauthorized.error)
-check('8c 错误信息里不含 token', !String(unauthorized.error).includes('123:TEST'))
+check('8c 错误信息里不含 token', !String(unauthorized.error).includes(FAKE_TOKEN))
+
+// 404：Telegram 对「少了 数字ID: 前半段」的 token 就回这个，提示必须指向 token 本身
+reply = { status: 404, json: { ok: false, error_code: 404, description: 'Not Found' } }
+const notFound = await tg.publishToTelegram({ type: 'brief', title: 'T', slug: 's' })
+check('8g 404 指向 token 形状而不是「接口没了」', /TELEGRAM_BOT_TOKEN/.test(notFound.error || ''), notFound.error)
 
 reply = { status: 403, json: { ok: false, error_code: 403, description: 'Forbidden: bot is not a member' } }
 const forbidden = await tg.publishToTelegram({ type: 'brief', title: 'T', slug: 's' })
