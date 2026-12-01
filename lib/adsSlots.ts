@@ -5,13 +5,13 @@
  * 前台 `AdRenderer` 的 `slotConstraints`、以及数据库里随手插入的 `position`。
  * 三处各写各的，于是出现了「后台能配 `GLOBAL_FOOTER_STICKY`，前台从来没挂过」
  * 和「前台在渲染 `QUIZ_INLINE`，后台矩阵里没有这个坑」这种对不上账的情况。
- * 现在只认这 4 个，前后端改完必须同步（`ComeBrief/supabase/51_ads_slots.sql`
+ * 现在只认这 5 个，前后端改完必须同步（`ComeBrief/supabase/51_ads_slots.sql`
  * 负责把老 id 迁过来）。
  *
  * 注意：这个文件会被客户端组件 import，不要引入任何 server-only 依赖。
  */
 
-export type AdSlotId = 'HOME_MID' | 'DETAIL_BOTTOM' | 'QUIZ_FOOTER' | 'SIDEBAR_PROMO'
+export type AdSlotId = 'HOME_MID' | 'DETAIL_BOTTOM' | 'QUIZ_FOOTER' | 'QUIZ_INLINE' | 'SIDEBAR_PROMO'
 
 export interface AdSlotDef {
   id: AdSlotId
@@ -53,6 +53,14 @@ export const AD_SLOTS: AdSlotDef[] = [
     mobile: '320×50',
   },
   {
+    id: 'QUIZ_INLINE',
+    name: '结果页 - 长读之后',
+    page: 'Quiz result',
+    where: '结果页长读（The long read）结束之后、Next mirror 之前；不进正文段落之间',
+    desktop: '728×90',
+    mobile: '300×250',
+  },
+  {
     id: 'SIDEBAR_PROMO',
     name: '侧边栏 / 列表末尾补充位',
     page: 'Home / Brief list',
@@ -75,11 +83,15 @@ export function getAdSlot(id: string): AdSlotDef | null {
 /**
  * 老坑位 id → 新坑位 id。数据库迁移和接口都认这张表，
  * 这样「前台还没发版、库里已经改完」的窗口期里旧请求也不会 400。
+ *
+ * ⚠️ `QUIZ_INLINE` 曾经是 `QUIZ_FOOTER` 的别名（当年的结果页页脚就叫这个名字），
+ * 现在它是**真实存在的第二个坑位**（结果页长读之后）。所以这里不能再把它映射成
+ * 页脚 —— 那条映射会让「后台配的正文位」渲染到页脚去。迁移时先确认库里没有残留的
+ * `position = 'QUIZ_INLINE'` 行（实测 0 条），再加这个坑位。
  */
 export const LEGACY_AD_SLOT_MAP: Record<string, AdSlotId> = {
   HOME_HEADER: 'HOME_MID',
   DETAIL_CONTENT_MID: 'DETAIL_BOTTOM',
-  QUIZ_INLINE: 'QUIZ_FOOTER',
   SIDEBAR_TOP: 'SIDEBAR_PROMO',
 }
 

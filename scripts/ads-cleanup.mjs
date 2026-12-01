@@ -1,12 +1,12 @@
 /**
- * 阶段一 · 线上广告数据止损（先备份，再合并重复行、收敛到 4 个主力坑位）
+ * 阶段一 · 线上广告数据止损（先备份，再合并重复行、收敛到 5 个主力坑位）
  *
  *   node scripts/ads-cleanup.mjs            # 演练：只打印「将要做什么」，不写库
  *   node scripts/ads-cleanup.mjs --apply    # 真写：先备份到 scripts/backups/，再改
  *
  * 做四件事：
  *   ① 把老坑位改名成新 id（HOME_HEADER→HOME_MID、SIDEBAR_TOP→SIDEBAR_PROMO、
- *      DETAIL_CONTENT_MID→DETAIL_BOTTOM、QUIZ_INLINE→QUIZ_FOOTER）；
+ *      DETAIL_CONTENT_MID→DETAIL_BOTTOM）；
  *   ② 同一坑位多行 → 合并成一行（有素材的当 keeper，其余行里 keeper 缺的字段补过去）；
  *   ③ 空行 / 没有可用素材的非主力坑位 → 删除（备份里都留着）；
  *   ④ 收尾校验：每个 position 只剩 1 行、空素材行 active=false。
@@ -21,13 +21,17 @@ import { createClient } from '@supabase/supabase-js'
 
 const APPLY = process.argv.includes('--apply')
 
+/*
+  `QUIZ_INLINE` 曾经是「结果页页脚」的老名字。现在它是**真实存在的第二个位**
+  （结果页长读之后），所以不能再映射成 `QUIZ_FOOTER` —— 否则这个脚本一跑，
+  正文位就被搬进页脚，而两个仓库的坑位清单都说一切正常。
+*/
 const LEGACY_MAP = {
   HOME_HEADER: 'HOME_MID',
   DETAIL_CONTENT_MID: 'DETAIL_BOTTOM',
-  QUIZ_INLINE: 'QUIZ_FOOTER',
   SIDEBAR_TOP: 'SIDEBAR_PROMO',
 }
-const CANONICAL = ['HOME_MID', 'DETAIL_BOTTOM', 'QUIZ_FOOTER', 'SIDEBAR_PROMO']
+const CANONICAL = ['HOME_MID', 'DETAIL_BOTTOM', 'QUIZ_FOOTER', 'QUIZ_INLINE', 'SIDEBAR_PROMO']
 const TEXT_FIELDS = ['ad_code', 'mobile_ad_code', 'image_url', 'mobile_image_url', 'dark_image_url', 'link']
 
 function loadEnv() {
