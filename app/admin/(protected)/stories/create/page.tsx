@@ -358,7 +358,7 @@ function PublisherStudioContent() {
           <button onClick={() => router.back()} className="text-slate-400 p-2 hover:bg-slate-50 rounded-xl transition-all"><ChevronLeft size={20}/></button>
           {/* Format switch: this studio is the Story side; Briefs use the article editor. */}
           <div className="flex bg-slate-100 p-1 rounded-2xl">
-            <button onClick={() => router.push('/admin/trends/edit')} className="px-6 py-2.5 rounded-xl text-[11px] font-black text-slate-400 hover:text-slate-600 transition-all">BRIEF · 140–400</button>
+            <button onClick={() => router.push('/admin/trends/edit')} className="px-6 py-2.5 rounded-xl text-[11px] font-black text-slate-400 hover:text-slate-600 transition-all">BRIEF · 500–800</button>
             <button onClick={() => undefined} className="px-6 py-2.5 rounded-xl text-[11px] font-black bg-white shadow-sm text-blue-600 transition-all">STORY</button>
           </div>
           <div className="flex bg-slate-100 p-1 rounded-2xl">

@@ -38,6 +38,17 @@ import { telegramMarkerOf } from '@/lib/telegram'
  */
 const TRANSLATE_CHUNK_CHARS = 900
 
+/**
+ * BRIEF 的字数区间（英文正文）。
+ *
+ * 2026-12 站长把 BRIEF 从 140–400 放宽到 500–800：前台 `/briefs` 收的是
+ * 「一屏能读完、又有完整起承转合」的短稿，400 词写不下一个完整的反转。
+ * 这套数字在 scripts/briefs-export.mts / scripts/briefs-import.mts 里各有一份，
+ * 改的时候三处一起改，否则后台放行的稿会被回灌脚本拦回来。
+ */
+const BRIEF_MIN_WORDS = 500
+const BRIEF_MAX_WORDS = 800
+
 /** Word count used by the Brief / Story format switch. */
 function countEnglishWords(html: string) {
   const text = htmlToPlainText(html)
@@ -268,7 +279,7 @@ function EditorContentComponent() {
   
   const [postStatus, setPostStatus] = useState<'draft' | 'published' | 'scheduled'>('published');
   /**
-   * Same editor, one new control: Brief (140–400 words) vs Story.
+   * Same editor, one new control: Brief (500–800 words) vs Story.
    * `brief` and `standalone` both live in `articles`; serials live in `stories`.
    */
   const [articleFormat, setArticleFormat] = useState<'brief' | 'standalone'>('brief');
@@ -559,7 +570,7 @@ function EditorContentComponent() {
             if (data.status) setPostStatus(data.status);
             // Explicit format wins; legacy long-form rows are inferred from
             // their body length so editing an old article does not silently
-            // reclassify it as a 140–400 word Brief.
+            // reclassify it as a 500–800 word Brief.
             const loadedWords = countEnglishWords(data.content_html || data.content || '');
             const rawFormat = (data.raw_data && typeof data.raw_data === 'object'
               ? data.raw_data.format
@@ -569,7 +580,7 @@ function EditorContentComponent() {
                 ? data.format
                 : rawFormat === 'brief' || rawFormat === 'standalone'
                   ? rawFormat
-                  : loadedWords > 400
+                  : loadedWords > BRIEF_MAX_WORDS
                     ? 'standalone'
                     : 'brief';
             setArticleFormat(loadedFormat);
@@ -1331,17 +1342,17 @@ function EditorContentComponent() {
       return;
     }
 
-    // 🛑 Format guard: a Brief is 140–400 words. Do not silently publish a
-    // 1,800-word piece to /briefs, and do not silently pad a 90-word stub.
+    // 🛑 Format guard: a Brief is 500–800 words. Do not silently publish a
+    // 1,800-word piece to /briefs, and do not silently pad a 200-word stub.
     const effectiveFormat = formatOverride || articleFormat;
     const enWords = countEnglishWords(draft.htmlEn);
     if (
       (postStatus === 'published' || postStatus === 'scheduled') &&
       effectiveFormat === 'brief' &&
-      (enWords < 140 || enWords > 400) &&
+      (enWords < BRIEF_MIN_WORDS || enWords > BRIEF_MAX_WORDS) &&
       !formatOverrideRef.current
     ) {
-      setFormatGuard({ words: enWords, tooLong: enWords > 400 });
+      setFormatGuard({ words: enWords, tooLong: enWords > BRIEF_MAX_WORDS });
       return;
     }
 
@@ -1374,7 +1385,7 @@ function EditorContentComponent() {
         category: primaryCategory,
         categories: savedCategories,
         labels: selectedLabels,
-        // Two-format model: `brief` = 140–400 words, `standalone` = longer
+        // Two-format model: `brief` = 500–800 words, `standalone` = longer
         // one-piece story. Both stay in `articles`; serials live in `stories`.
         format: effectiveFormat,
         word_count: enWords,
@@ -1824,7 +1835,7 @@ function EditorContentComponent() {
                         : 'text-slate-400 hover:text-slate-600'
                     }`}
                   >
-                    BRIEF · 140–400
+                    BRIEF · {BRIEF_MIN_WORDS}–{BRIEF_MAX_WORDS}
                   </button>
                   <button
                     type="button"
@@ -1850,17 +1861,17 @@ function EditorContentComponent() {
                   <span className={`rounded-full px-2.5 py-1 text-[8px] font-black tracking-wider ${
                     articleFormat === 'standalone'
                       ? 'bg-indigo-50 text-indigo-600'
-                      : liveWords >= 140 && liveWords <= 400
+                      : liveWords >= BRIEF_MIN_WORDS && liveWords <= BRIEF_MAX_WORDS
                         ? 'bg-emerald-50 text-emerald-600'
                         : 'bg-amber-50 text-amber-600'
                   }`}>
                     {articleFormat === 'standalone'
                       ? 'READY FOR STORIES'
-                      : liveWords >= 140 && liveWords <= 400
+                      : liveWords >= BRIEF_MIN_WORDS && liveWords <= BRIEF_MAX_WORDS
                         ? 'READY FOR BRIEFS'
-                        : liveWords > 400
-                          ? `${liveWords - 400} OVER`
-                          : `${140 - liveWords} SHORT`}
+                        : liveWords > BRIEF_MAX_WORDS
+                          ? `${liveWords - BRIEF_MAX_WORDS} OVER`
+                          : `${BRIEF_MIN_WORDS - liveWords} SHORT`}
                   </span>
                 </div>
 
@@ -1869,17 +1880,17 @@ function EditorContentComponent() {
                     className={`h-full rounded-full transition-all ${
                       articleFormat === 'standalone'
                         ? 'bg-indigo-500'
-                        : liveWords >= 140 && liveWords <= 400
+                        : liveWords >= BRIEF_MIN_WORDS && liveWords <= BRIEF_MAX_WORDS
                           ? 'bg-emerald-500'
                           : 'bg-amber-500'
                     }`}
-                    style={{ width: `${Math.min(100, Math.max(3, (liveWords / 400) * 100))}%` }}
+                    style={{ width: `${Math.min(100, Math.max(3, (liveWords / BRIEF_MAX_WORDS) * 100))}%` }}
                   />
                 </div>
 
                 <p className="text-[10px] font-medium leading-relaxed text-slate-500">
                   {articleFormat === 'brief'
-                    ? 'Appears on /briefs as a short card. Publishing is blocked outside 140–400 words.'
+                    ? `Appears on /briefs as a short card. Publishing is blocked outside ${BRIEF_MIN_WORDS}–${BRIEF_MAX_WORDS} words.`
                     : 'Appears on /stories as a standalone. For a serial with chapters, use the Story studio.'}
                 </p>
                 {articleFormat === 'standalone' ? (
@@ -2249,7 +2260,7 @@ function EditorContentComponent() {
         </div>
       )}
 
-      {/* 🛑 Format guard: Briefs are 140–400 words. Nothing is rewritten automatically. */}
+      {/* 🛑 Format guard: Briefs are 500–800 words. Nothing is rewritten automatically. */}
       {formatGuard && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm px-6">
           <div className="w-full max-w-lg bg-white rounded-[40px] p-10 shadow-2xl space-y-6 text-left">
@@ -2263,7 +2274,7 @@ function EditorContentComponent() {
                 </h3>
                 <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
                   This draft is <strong>{formatGuard.words.toLocaleString('en-US')} words</strong>.
-                  Briefs publish at 140–400 words. Choose a format below — your copy is not rewritten.
+                  Briefs publish at {BRIEF_MIN_WORDS}–{BRIEF_MAX_WORDS} words. Choose a format below — your copy is not rewritten.
                 </p>
               </div>
             </div>
