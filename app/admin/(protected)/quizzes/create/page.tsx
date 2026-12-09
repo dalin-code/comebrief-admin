@@ -6,10 +6,11 @@ import {
   BarChart3, Image as ImageIcon, Trophy, Type, 
   Calculator, Target, PieChart, Info, Hash, Loader2, 
   CheckCircle2, AlertCircle, X, UploadCloud, Sparkles, Tag, Flame, Star, Zap, Clock, ShieldCheck,
-  Folder, Timer, Edit3, Check, LayoutGrid
+  Eye, Folder, Timer, Edit3, Check, LayoutGrid
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { QuizDisplayPreview } from "@/app/admin/_components/QuizDisplayPreview";
 import QuizBatchImport from "@/app/admin/_components/QuizBatchImport";
 import QuizAiWizard, { type QuizAiApplyPayload } from "@/app/admin/_components/QuizAiWizard";
 import QuizAxesEditor, { blankAxeQuiz } from "@/app/admin/_components/QuizAxesEditor";
@@ -115,6 +116,7 @@ function QuizEditorContent() {
   // 它的形状和上面的 `score` / `personality` 载荷完全不同（没有 results、
   // 选项也没有 score/tag），硬塞进 `quizData` 只会让每个 tab 都多一层判空。
   // 保存时按 `quizData.model` 二选一写进 `raw_data`。
+  const [showDisplayPreview, setShowDisplayPreview] = useState(false);
   const [axeQuiz, setAxeQuiz] = useState<AxeQuiz>(blankAxeQuiz);
 
   // SEO / GEO 物料（SQL 52 加在 quizzes 上的七列）。和正文分开一份状态：
@@ -524,6 +526,9 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
            <button onClick={() => setShowImportModal(true)} className="bg-white border border-slate-200 text-slate-600 px-6 py-3 rounded-2xl text-[10px] font-black flex items-center gap-2 shadow-sm hover:bg-slate-50 transition-all">
              <UploadCloud size={14} /> Batch Import
            </button>
+           <button type="button" onClick={() => setShowDisplayPreview(true)} className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+             <Eye size={16} /> 预览
+           </button>
            <button onClick={handlePublish} disabled={isSaving} className="bg-slate-900 text-white px-10 py-3 rounded-2xl text-[10px] font-black tracking-widest flex items-center gap-2 hover:bg-black transition-all shadow-xl">
              {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}{' '}
              {postStatus === 'published' ? 'Publish Live' : postStatus === 'scheduled' ? 'Schedule' : 'Save Draft'}
@@ -728,13 +733,14 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
           {/* 分类管理 (恢复) */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black text-slate-400 tracking-widest flex items-center gap-2"><Folder size={14}/> Categories</span>
+              <span className="text-[10px] font-black text-slate-400 tracking-widest flex items-center gap-2"><Folder size={14}/> 主题分类</span>
               <button onClick={() => setIsEditingCategories(!isEditingCategories)} className="p-2 text-slate-400 hover:text-slate-900 transition-all">{isEditingCategories ? <Check size={14}/> : <Edit3 size={14}/>}</button>
             </div>
+            <p className="text-xs text-slate-500">点击选择，可多选。发布后测验会出现在所选的 Quizzes 主题页。</p>
             <div className="flex flex-wrap gap-2">
               {categoriesList.map(cat => (
                 <div key={cat} className="group relative">
-                  <button onClick={() => setQuizData(prev => ({...prev, categories: prev.categories.includes(cat) ? prev.categories.filter(c => c !== cat) : [...prev.categories, cat]}))} className={`px-4 py-2 rounded-xl text-[10px] font-bold border transition-all ${quizData.categories.includes(cat) ? 'bg-blue-50 border-blue-200 text-blue-600 shadow-sm scale-105' : 'bg-white border-slate-100 text-slate-500 hover:border-slate-300'}`}>{cat}</button>
+                  <button aria-pressed={quizData.categories.includes(cat)} onClick={() => setQuizData(prev => ({...prev, categories: prev.categories.includes(cat) ? prev.categories.filter(c => c !== cat) : [...prev.categories, cat]}))} className={`px-4 py-2 rounded-xl text-[10px] font-bold border transition-all ${quizData.categories.includes(cat) ? 'bg-blue-50 border-blue-200 text-blue-600 shadow-sm scale-105' : 'bg-white border-slate-100 text-slate-500 hover:border-slate-300'}`}>{cat}</button>
                   {isEditingCategories && (
                     <button onClick={() => setCategoriesList(prev => prev.filter(c => c !== cat))} className="absolute -top-1 -right-1 w-4 h-4 bg-rose-500 text-white rounded-full flex items-center justify-center shadow-md"><X size={8}/></button>
                   )}
@@ -763,9 +769,9 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
 
           {/* 封面上传 (WebP 实时反馈) */}
           <div className="space-y-4">
-            <span className="text-[10px] font-black text-slate-400 tracking-widest block">Cover Vision</span>
+            <span className="text-[10px] font-black text-slate-400 tracking-widest block">测验封面</span>
             <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleFileUpload} />
-            <div onClick={() => !isUploading && fileInputRef.current?.click()} className={`relative aspect-video rounded-[36px] border-2 border-dashed flex items-center justify-center overflow-hidden cursor-pointer group transition-all ${quizData.cover_url ? 'border-transparent shadow-2xl' : 'bg-slate-50 border-slate-100 hover:border-slate-900'}`}>
+            <button type="button" aria-label={quizData.cover_url ? "更换测验封面" : "上传测验封面"} disabled={isUploading} onClick={() => fileInputRef.current?.click()} className={`relative w-full aspect-video rounded-[36px] border-2 border-dashed flex items-center justify-center overflow-hidden cursor-pointer group transition-all ${quizData.cover_url ? 'border-transparent shadow-2xl' : 'bg-slate-50 border-slate-100 hover:border-slate-900'}`}>
               {isUploading ? (
                 <div className="flex flex-col items-center gap-2">
                   <Loader2 className="animate-spin text-slate-400" />
@@ -776,14 +782,20 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
                   <img src={quizData.cover_url} className="w-full h-full object-cover" />
                   {quizData.is_limited && <div className="absolute top-4 right-4 bg-rose-500 text-white px-3 py-1 rounded-full text-[8px] font-black tracking-tighter animate-pulse shadow-lg flex items-center gap-1"><Zap size={10} fill="currentColor"/> Limited</div>}
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center">
-                    <span className="text-white text-[9px] font-black tracking-[0.3em]">Update Media</span>
+                    <span className="text-white text-[9px] font-black tracking-[0.3em]">更换封面</span>
                   </div>
                 </>
-              ) : <UploadCloud className="text-slate-300" />}
-            </div>
+              ) : <span className="flex items-center gap-2 text-sm text-slate-600"><UploadCloud size={18} /> 上传封面</span>}
+            </button>
+            <p className="text-xs text-slate-500">手动上传封面，建议使用 16:9 横图。</p>
           </div>
         </aside>
       </main>
+
+      {showDisplayPreview && <QuizDisplayPreview title={quizData.title} cover={quizData.cover_url}
+        categories={quizData.categories}
+        questions={quizData.model === 'axes' ? axeQuiz.questions : quizData.questions}
+        onClose={() => setShowDisplayPreview(false)} />}
 
       {/* AI 起草：趋势 → 选题 → 生成 → 应用（逻辑在 lib/quizKit + lib/quizCompile + 三个 API 路由） */}
       <QuizAiWizard

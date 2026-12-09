@@ -3,21 +3,30 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { 
-  Zap, BrainCircuit, ShieldCheck, 
-  LayoutDashboard, Settings, LogOut, Megaphone, Tags, PenTool, Loader2 
+import {
+  Zap, BrainCircuit, ShieldCheck,
+  LayoutDashboard, Settings, LogOut, Megaphone, Tags, PenTool, Loader2,
+  FolderOpen, CalendarDays
 } from "lucide-react";
 import { signOutAndRedirect } from "@/lib/clientAuth";
 
-const MENU_ITEMS = [
-  { title: "数据概览", path: "/admin", icon: <LayoutDashboard size={18} /> },
-  { title: "BRIEFS 简报", path: "/admin/trends", icon: <Zap size={18} /> },
-  { title: "QUIZ STUDIO 工作台", path: "/admin/quiz-studio", icon: <BrainCircuit size={18} /> },
-  { title: "STORIES 故事", path: "/admin/stories", icon: <ShieldCheck size={18} /> },
-  { title: "创作标签", path: "/admin/story-tags", icon: <Tags size={18} /> },
-  { title: "写作风格", path: "/admin/story-skills", icon: <PenTool size={18} /> },
-  { title: "ADS 广告管理", path: "/admin/ads", icon: <Megaphone size={18} /> }, // 👈 补上了广告管理
-  { title: "系统设置", path: "/admin/settings", icon: <Settings size={18} /> },
+const MENU_GROUPS = [
+  { title: "运营", items: [
+    { title: "工作台", path: "/admin", icon: <LayoutDashboard size={18} /> },
+    { title: "发布队列", path: "/admin/publish-queue", icon: <CalendarDays size={18} /> },
+  ] },
+  { title: "内容", items: [
+    { title: "内容库", path: "/admin/content-library", icon: <FolderOpen size={18} /> },
+    { title: "Briefs 简报", path: "/admin/trends", icon: <Zap size={18} /> },
+    { title: "Quiz Studio", path: "/admin/quiz-studio", icon: <BrainCircuit size={18} /> },
+    { title: "Stories 故事", path: "/admin/stories", icon: <ShieldCheck size={18} /> },
+  ] },
+  { title: "配置", items: [
+    { title: "创作标签", path: "/admin/story-tags", icon: <Tags size={18} /> },
+    { title: "写作风格", path: "/admin/story-skills", icon: <PenTool size={18} /> },
+    { title: "广告管理", path: "/admin/ads", icon: <Megaphone size={18} /> },
+    { title: "系统设置", path: "/admin/settings", icon: <Settings size={18} /> },
+  ] },
 ];
 
 export function Sidebar() {
@@ -47,33 +56,43 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="w-64 border-r border-slate-100 bg-white flex flex-col h-screen sticky top-0 z-20">
-      <div className="p-8 border-b border-slate-50 font-black italic tracking-tighter text-2xl text-slate-900">
+    <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white md:sticky md:top-0 md:z-20 md:h-dvh md:w-56 md:border-b-0 md:border-r">
+      <div className="shrink-0 border-b border-slate-100 px-5 py-4 text-xl font-black italic tracking-tight text-slate-900">
         AURA ADMIN
       </div>
-      
-      <nav className="p-6 space-y-2 flex-1">
-        {MENU_ITEMS.map((item) => {
-          const isActive = pathname === item.path;
-          return (
-            <Link
-              key={item.path}
-              href={item.path}
-              className={`w-full flex items-center gap-3 px-5 py-4 rounded-2xl text-[11px] font-black tracking-widest transition-all ${
-                isActive 
-                  ? "bg-slate-950 text-white shadow-xl shadow-cyan-500/10 scale-[1.02]" 
-                  : "text-slate-400 hover:bg-slate-50 hover:text-slate-600"
-              }`}
-            >
-              <span className={isActive ? "text-cyan-400" : ""}>{item.icon}</span>
-              {item.title}
-              {isActive && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
-            </Link>
-          );
-        })}
+
+      <nav aria-label="管理后台导航" className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-3 sm:grid-cols-3 md:block md:space-y-4 md:overflow-y-auto">
+        {MENU_GROUPS.map((group) => (
+          <section key={group.title} aria-label={group.title}>
+            <h2 className="px-2 pb-1 text-xs font-medium text-slate-500">{group.title}</h2>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
+              {group.items.map((item) => {
+                const isCurrentPage = pathname === item.path;
+                const isActive = isCurrentPage || (
+                  item.path !== "/admin" && pathname.startsWith(`${item.path}/`)
+                );
+                return (
+                  <Link
+                    key={item.path}
+                    href={item.path}
+                    aria-current={isCurrentPage ? "page" : isActive ? "location" : undefined}
+                    className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600 ${
+                      isActive
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                  >
+                    <span aria-hidden="true" className={isActive ? "shrink-0 text-cyan-300" : "shrink-0"}>{item.icon}</span>
+                    {item.title}
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        ))}
       </nav>
 
-      <div className="p-8 border-t border-slate-50 space-y-3">
+      <div className="shrink-0 space-y-3 border-t border-slate-100 px-5 py-3">
         {confirming ? (
           <div className="space-y-3">
             <p className="text-[10px] font-black tracking-widest text-slate-400">

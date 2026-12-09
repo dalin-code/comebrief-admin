@@ -8,7 +8,10 @@ import {
   Star, Clock, Sparkles, ChevronDown
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { getFreshAccessToken } from '@/lib/clientAuth';
 import { supabase } from '@/lib/supabase';
+import { EditorialPreview } from '@/app/admin/_components/EditorialPreview';
+import { escapePreviewText, insertIllustration, prepareIllustration, storyPreviewHtml } from '@/lib/editorialPreview';
 import StoryTextImport from '@/app/admin/_components/StoryTextImport';
 import type { ChapterDraft } from '@/lib/storyImport';
 import { contentPathFor } from '@/lib/growth';
@@ -26,6 +29,9 @@ function PublisherStudioContent() {
   const editId = searchParams?.get('id');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const chapterBodyRef = useRef<HTMLTextAreaElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [insertingImage, setInsertingImage] = useState(false);
   const comicUploadRef = useRef<HTMLInputElement>(null);
   
   const [currentChapterIndex, setCurrentChapterIndex] = useState(0);
@@ -339,6 +345,43 @@ function PublisherStudioContent() {
     finally { setIsUploading(false); }
   };
 
+  const latestStory = useRef(storyData);
+  latestStory.current = storyData;
+
+  async function insertChapterImage(file: File) {
+    const chapter = storyData.chapters[currentChapterIndex];
+    if (!chapter || insertingImage) return;
+    const index = currentChapterIndex;
+    const text = String(chapter.content_text || '');
+    const position = chapterBodyRef.current?.selectionEnd ?? text.length;
+    setInsertingImage(true);
+    try {
+      const image = await prepareIllustration(file);
+      const path = `content/illustration-${crypto.randomUUID()}.webp`;
+      const storage = supabase.storage.from('aura');
+      await getFreshAccessToken();
+      const { error } = await storage.upload(path, image, { cacheControl: '31536000', contentType: 'image/webp' });
+      if (error) throw error;
+      const url = storage.getPublicUrl(path).data.publicUrl;
+      const content_text = insertIllustration(text, position, url, file.name.replace(/\.[^.]+$/, ''));
+      if (latestStory.current.chapters[index] !== chapter || String(chapter.content_text || '') !== text) {
+        showToast('章节已变更，请回到目标段落重新插入。', 'error');
+        return;
+      }
+      setStoryData(previous => {
+        const stillEditing = previous.chapters[index];
+        if (stillEditing !== chapter) return previous;
+        return { ...previous, chapters: previous.chapters.map((value, i) => i === index ? { ...value, content_text } : value) };
+      });
+      showToast(`图片已插入 · WebP · ${Math.ceil(image.size / 1024)} KB`, 'success');
+      setPreviewOpen(true);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '插图失败，请重试。', 'error');
+    } finally {
+      setInsertingImage(false);
+    }
+  }
+
   // 🚀 核心安全防护：防止读空
   const activeChapter = storyData?.chapters?.[currentChapterIndex] || storyData?.chapters?.[0] || {};
 
@@ -352,6 +395,9 @@ function PublisherStudioContent() {
         </div>
       )}
 
+      {previewOpen && <EditorialPreview type="Story" title={storyData.title}
+        html={storyData.chapters.map((chapter, index) => `<section><h2>${escapePreviewText(String(chapter.title || `Chapter ${index + 1}`))}</h2>${storyPreviewHtml(String(chapter.content_text || ''))}</section>`).join('')}
+        onClose={() => setPreviewOpen(false)} />}
       {/* Header (1:1 UI 复原) */}
       <header className="h-20 bg-white border-b border-slate-200 px-8 flex items-center justify-between shrink-0 z-30">
         <div className="flex items-center gap-6">
@@ -369,7 +415,8 @@ function PublisherStudioContent() {
         <div className="flex items-center gap-4">
           <input className="bg-transparent text-lg font-black italic outline-none w-64 text-right mr-4 text-slate-900 border-b-2 border-transparent focus:border-slate-200" value={storyData.title} onChange={(e) => setStoryData({...storyData, title: e.target.value})} placeholder="输入作品标题..." />
           <button onClick={() => setShowImportModal(true)} className="bg-white border border-slate-200 text-slate-600 px-6 py-3 rounded-2xl text-[10px] font-black flex items-center gap-2 shadow-sm hover:bg-slate-50 transition-all"><UploadCloud size={14} /> 导入</button>
-          <button onClick={handleFinalSave} disabled={isSaving} className="bg-slate-900 text-white px-8 py-3 rounded-2xl text-[10px] font-black tracking-widest hover:bg-black shadow-xl flex items-center gap-2">
+          {storyData.type === 'story' && <button type="button" disabled={insertingImage} onClick={() => setPreviewOpen(true)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold disabled:opacity-50"><Eye size={16} /> 整篇预览</button>}
+          <button onClick={handleFinalSave} disabled={isSaving || insertingImage} className="bg-slate-900 text-white px-8 py-3 rounded-2xl text-[10px] font-black tracking-widest hover:bg-black shadow-xl flex items-center gap-2">
             {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}{' '}
             {postStatus === 'published' ? '发布' : postStatus === 'scheduled' ? '定时发布' : '存草稿'}
           </button>
@@ -509,9 +556,15 @@ function PublisherStudioContent() {
                    <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center gap-4 text-slate-400">
                       <BookOpen size={16} />
                       <span className="text-[10px] font-black tracking-widest">正文内容</span>
+                      <label className="ml-auto flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                        <ImageIcon size={16} /> {insertingImage ? '正在插入图片…' : '插入正文图片'}
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/avif" aria-label="插入正文图片" className="sr-only" disabled={insertingImage} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void insertChapterImage(file); }} />
+                      </label>
                    </div>
                    <textarea 
                       className="flex-1 p-10 bg-transparent text-lg text-slate-800 leading-loose outline-none resize-none font-serif text-left"
+                      ref={chapterBodyRef}
+                      readOnly={insertingImage}
                       value={activeChapter?.content_text || ""}
                       onChange={(e) => {
                         const n = {...storyData};

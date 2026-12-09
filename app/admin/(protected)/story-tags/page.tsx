@@ -265,33 +265,35 @@ export default function StoryTagsAdmin() {
     window.setTimeout(() => setNotice(null), 3200);
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError("");
-    const { data, error } = await supabase.from("story_tags").select("*");
-    if (error) {
-      setLoadError(error.message);
+  const load = useCallback(() => {
+    void supabase.from("story_tags").select("*").then(({ data, error }) => {
+      if (error) {
+        setLoadError(error.message);
+        setLoading(false);
+        return;
+      }
+      const rows = ((data || []) as StoryTag[]).slice().sort((a, b) => {
+        const ai = DIMENSIONS.findIndex((d) => d.key === a.dimension);
+        const bi = DIMENSIONS.findIndex((d) => d.key === b.dimension);
+        if (ai !== bi) return ai - bi;
+        if ((a.sort_order ?? 0) !== (b.sort_order ?? 0)) return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+        return String(a.name).localeCompare(String(b.name));
+      });
+      setTags(rows);
+      setLoadError("");
       setLoading(false);
-      return;
-    }
-    const rows = ((data || []) as StoryTag[]).slice().sort((a, b) => {
-      const ai = DIMENSIONS.findIndex((d) => d.key === a.dimension);
-      const bi = DIMENSIONS.findIndex((d) => d.key === b.dimension);
-      if (ai !== bi) return ai - bi;
-      if ((a.sort_order ?? 0) !== (b.sort_order ?? 0)) return (a.sort_order ?? 0) - (b.sort_order ?? 0);
-      return String(a.name).localeCompare(String(b.name));
     });
-    setTags(rows);
-    setLoading(false);
   }, []);
 
-  const loadPresets = useCallback(async () => {
-    const { data } = await supabase
+  const loadPresets = useCallback(() => {
+    void supabase
       .from("story_presets")
       .select("id,name,combo")
       .order("updated_at", { ascending: false })
-      .limit(50);
-    setPresets(((data || []) as any[]).map((p) => ({ id: p.id, name: p.name, combo: p.combo || {} })));
+      .limit(50)
+      .then(({ data }) => {
+        setPresets(((data || []) as any[]).map((p) => ({ id: p.id, name: p.name, combo: p.combo || {} })));
+      });
   }, []);
 
   useEffect(() => {
@@ -388,7 +390,9 @@ export default function StoryTagsAdmin() {
           <button
             type="button"
             onClick={() => {
-              load();
+              setLoading(true);
+              setLoadError("");
+              void load();
               loadPresets();
             }}
             className="flex items-center gap-2 px-6 py-3 rounded-2xl text-[10px] font-black tracking-[0.2em] bg-slate-900 text-white hover:bg-black active:scale-95 shadow-xl shadow-slate-200 transition-all"

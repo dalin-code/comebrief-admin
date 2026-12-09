@@ -6,7 +6,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { 
   ArrowLeft, Loader2, Image as ImageIcon, Dice5, Clock, 
   TrendingUp, Flame, Star, Plus, Minus, Send, Save, Calendar, Zap,
-  Bold, Heading3, Quote, List, Sparkles, Upload, Check, Languages, AlertTriangle, Pencil
+  Bold, Heading3, Quote, List, Sparkles, Upload, Check, Languages, AlertTriangle, Eye, Pencil
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { anonStorageClient, getFreshAccessToken, isAuthTokenError } from '@/lib/clientAuth'
@@ -14,6 +14,8 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import ImageExtension from '@tiptap/extension-image'
 import { StoryComposer, type GeneratedStory } from '@/app/admin/_components/StoryComposer'
+import { prepareIllustration } from "@/lib/editorialPreview"
+import { EditorialPreview } from "@/app/admin/_components/EditorialPreview"
 import AiHealthCard from '@/app/admin/_components/AiHealthCard'
 import { buildArticleSlug, countChineseChars, htmlToPlainText, isMostlyChinese, isUsableSlug, pickChineseOriginal, resolveBilingualDraft, splitTranslationChunks } from '@/lib/storyPrompt'
 import { DEFAULT_EDITOR_PERSONA, EDITOR_PERSONAS, randomEditorPersona, type EditorPersona } from '@/lib/editors'
@@ -204,9 +206,13 @@ function EditorContentComponent() {
   const router = useRouter(); 
   const searchParams = useSearchParams();
   const articleId = searchParams.get('id');
+  const newStory = !articleId && searchParams.get('format') === 'story';
   
   const [isMounted, setIsMounted] = useState(false);
   const [notice, setNotice] = useState<{msg: string, type: 'success' | 'error' | 'info'} | null>(null);
+  const [preview, setPreview] = useState<{ title: string; summary: string; html: string } | null>(null)
+  const [insertingImage, setInsertingImage] = useState(false)
+  const inlineImagePending = useRef(false)
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -257,7 +263,7 @@ function EditorContentComponent() {
   const [telegramSyncedAt, setTelegramSyncedAt] = useState('')
   const [savedId, setSavedId] = useState(articleId || '')
   const loadedStatusRef = useRef('')
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(searchParams.get('compose') === 'story');
   const [storyCombo, setStoryCombo] = useState<any>({ length: 1500 });
   const [publishGuard, setPublishGuard] = useState(false);
   const enHtmlRef = useRef('');
@@ -282,7 +288,7 @@ function EditorContentComponent() {
    * Same editor, one new control: Brief (500–800 words) vs Story.
    * `brief` and `standalone` both live in `articles`; serials live in `stories`.
    */
-  const [articleFormat, setArticleFormat] = useState<'brief' | 'standalone'>('brief');
+  const [articleFormat, setArticleFormat] = useState<'brief' | 'standalone'>(newStory ? 'standalone' : 'brief');
   /** Preserve any existing JSON metadata while adding the format fallback. */
   const [articleRawData, setArticleRawData] = useState<Record<string, unknown>>({});
   const [formatGuard, setFormatGuard] = useState<{ words: number; tooLong: boolean } | null>(null);
@@ -360,20 +366,20 @@ function EditorContentComponent() {
    *      与前台访客同权限）。宁可图片先传上去、让站长自己去重新登录，
    *      也不要他对着一个传不上封面的后台发呆。
    */
-  const uploadToImages = async (pair: ImageUploadPair) => {
+  const uploadToImages = async <T,>(upload: (client: SupabaseClient) => Promise<T>): Promise<T> => {
     await getFreshAccessToken(false);
     try {
-      return await putImagePair(supabase, pair);
+      return await upload(supabase);
     } catch (err: any) {
       if (!isAuthTokenError(err?.message)) throw err;
       console.warn('[upload] 登录态被 Storage 拒绝，换票重试：', err?.message);
       await getFreshAccessToken(true);
       try {
-        return await putImagePair(supabase, pair);
+        return await upload(supabase);
       } catch (retryErr: any) {
         if (!isAuthTokenError(retryErr?.message)) throw retryErr;
         console.warn('[upload] 换票后仍被拒，改走公开通道：', retryErr?.message);
-        const urls = await putImagePair(anonStorageClient, pair);
+        const urls = await upload(anonStorageClient);
         showToast('登录态已过期，这张图走的是公开通道。建议退出后台重新登录一次。', 'error');
         return urls;
       }
@@ -407,12 +413,24 @@ function EditorContentComponent() {
       img.onerror = () => reject(new Error('Image load failed'));
     });
 
-    return uploadToImages({
+    return uploadToImages(client => putImagePair(client, {
       originalFile: file,
       originalPath: originalFilePath,
       webpFile,
       webpPath: `news/${fileStamp}.webp`,
+    }));
+  };
+
+  const uploadInlineImage = async (file: File) => {
+    const webp = await prepareIllustration(file);
+    const path = `news/illustration-${crypto.randomUUID()}.webp`;
+    const src = await uploadToImages(async client => {
+      const storage = client.storage.from('images');
+      const { error } = await storage.upload(path, webp, { cacheControl: '31536000', contentType: 'image/webp' });
+      if (error) throw error;
+      return storage.getPublicUrl(path).data.publicUrl;
     });
+    return { src, size: webp.size };
   };
 
   // 封面直接上传拦截器
@@ -467,20 +485,22 @@ function EditorContentComponent() {
           const file = imageItem.getAsFile();
           if (!file) return false;
 
-          showToast('已检测到赛博剪贴板图片流，正在极速压缩上传云端...', 'success');
-
-          // 投喂给你写好的高奢单张直传管道
-          uploadSingleImage(file).then(urls => {
-            // 获取当前编辑器的绝对光标位置，原位刺入上传成功的 WebP URL
-            const { schema } = view.state;
-            const node = schema.nodes.image.create({ src: urls.webpUrl });
-            const transaction = view.state.tr.replaceSelectionWith(node);
-            view.dispatch(transaction);
-            
-            showToast('图片已完美并轨转化为轻量化 WebP 注入正文！', 'success');
-          }).catch(err => {
-            showToast(`粘贴图片直传失败: ${err.message}`, 'error');
-          });
+          if (inlineImagePending.current) return true;
+          inlineImagePending.current = true;
+          const { doc, selection } = view.state;
+          const originalLang = langRef.current;
+          setInsertingImage(true);
+          uploadInlineImage(file).then(({ src, size }) => {
+            if (view.isDestroyed || langRef.current !== originalLang || !view.state.doc.eq(doc)) {
+              showToast('正文已变更，请在新位置重新粘贴图片。', 'info');
+              return;
+            }
+            const image = view.state.schema.nodes.image.create({ src, alt: file.name.replace(/\.[^.]+$/, '') });
+            view.dispatch(view.state.tr.insert(selection.from, image).scrollIntoView());
+            showToast(`图片已插入 · WebP · ${Math.ceil(size / 1024)} KB`, 'success');
+          }).catch(error => {
+            showToast(`粘贴图片失败：${error.message}`, 'error');
+          }).finally(() => { inlineImagePending.current = false; setInsertingImage(false); });
 
           return true; // 告诉 Tiptap，这个粘贴事件已经被站长高阶消化了
         }
@@ -1580,6 +1600,7 @@ function EditorContentComponent() {
 
   return (
     <div className="min-h-screen bg-[#FBFBFC] text-slate-900 font-sans selection:bg-indigo-100">
+      {preview && <EditorialPreview type="Brief" {...preview} onClose={() => setPreview(null)} />}
       {/* 🚀 顶部导航 */}
       <nav className="sticky top-0 z-[60] bg-white/90 backdrop-blur-3xl border-b border-slate-100 px-8 py-5 flex justify-between items-center">
         <div className="flex items-center gap-6">
@@ -1598,9 +1619,13 @@ function EditorContentComponent() {
            >
              <Sparkles size={14} className="text-indigo-500" /> AI 创作
            </button>
-           <button 
+           <button type="button" disabled={!editor || insertingImage} className="flex items-center gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold disabled:opacity-50"
+             onClick={() => setPreview({ title: lang === 'zh' ? titleZh : title, summary: lang === 'zh' ? excerptZh : excerpt, html: editor?.getHTML() || '' })}>
+             <Eye size={16} /> 整篇预览
+           </button>
+           <button
              onClick={() => handleSave()}
-             disabled={saving}
+             disabled={saving || insertingImage}
              className={`h-12 px-10 text-white rounded-2xl font-black text-[10px] shadow-2xl bg-slate-900 flex items-center gap-3 transition-all ${saving ? 'opacity-50 cursor-not-allowed' : 'hover:scale-105'}`}>
              {saving ? <Loader2 size={14} className="animate-spin" /> : btnConfig.icon} 
              {btnConfig.label}
@@ -1742,26 +1767,34 @@ function EditorContentComponent() {
         
         <div className="w-[1px] h-4 bg-slate-200 mx-2" />
 
-        {/* 富文本内部点击直调本地上传 */}
-        <label className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all cursor-pointer" title="直接上传并插入本地图片">
-          <ImageIcon size={16} />
-          <input 
-            type="file" 
-            className="hidden" 
-            accept="image/*" 
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              showToast('正在向云端输送图片流...', 'success');
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl p-2 text-sm text-slate-600 hover:bg-indigo-50" title="先把光标放在正文要插图的位置">
+          <ImageIcon size={16} /> {insertingImage ? '正在插入图片…' : '插入正文图片'}
+          <input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp,image/avif" aria-label="插入正文图片" disabled={insertingImage}
+            onChange={async event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (!file || inlineImagePending.current) return;
+              inlineImagePending.current = true;
+              const position = editor.state.selection.from;
+              const document = editor.state.doc;
+              const originalLang = langRef.current;
+              setInsertingImage(true);
               try {
-                const urls = await uploadSingleImage(file);
-                editor.chain().focus().setImage({ src: urls.webpUrl }).run();
-                showToast('图片成功无缝并轨插入正文！', 'success');
-              } catch (err: any) {
-                showToast(`插入失败: ${err.message}`, 'error');
+                const { src, size } = await uploadInlineImage(file);
+                if (langRef.current !== originalLang || !editor.state.doc.eq(document)) {
+                  showToast('正文或语言已变更，请将光标放在新位置后重试。', 'info');
+                  return;
+                }
+                const inserted = editor.chain().focus().setTextSelection(position).setImage({ src, alt: file.name.replace(/\.[^.]+$/, '') }).run();
+                if (!inserted) throw new Error('当前光标位置无法插入图片，请换到正文段落重试。');
+                showToast(`图片已插入 · WebP · ${Math.ceil(size / 1024)} KB`, 'success');
+              } catch (error) {
+                showToast(error instanceof Error ? error.message : '插图失败，请重试。', 'error');
+              } finally {
+                inlineImagePending.current = false;
+                setInsertingImage(false);
               }
-            }}
-          />
+            }} />
         </label>
       </div>
     )}

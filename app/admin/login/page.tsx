@@ -44,7 +44,7 @@ function AdminLoginContent() {
     setMsg({ type: 'success', text: '验证通过，进入总控室...' })
 
     const redirectUrl = searchParams.get('redirect')
-    await router.push(redirectUrl || '/admin/dashboard')
+    await router.push(redirectUrl || '/admin')
     setLoading(false)
   }
 

@@ -49,6 +49,11 @@ export default function StoryListPage() {
   const router = useRouter();
   const [stories, setStories] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const searchQuery = search.trim().toLowerCase();
+  const visibleStories = searchQuery
+    ? stories.filter((story) => (story.title || "未命名").toLowerCase().includes(searchQuery))
+    : stories;
 
   const loadStories = async () => {
     setLoading(true);
@@ -129,7 +134,13 @@ export default function StoryListPage() {
           <div className="flex items-center gap-3">
              <div className="relative group hidden sm:block">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={14} />
-                <input className="bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-[10px] font-bold outline-none focus:border-slate-900 transition-all w-48 shadow-sm" placeholder="搜索..." />
+                <input
+                  aria-label="按标题搜索故事"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className="bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-[10px] font-bold outline-none focus:border-slate-900 transition-all w-48 shadow-sm"
+                  placeholder="搜索..."
+                />
              </div>
              <IndexNowButton className="px-6 py-2.5 rounded-xl text-[10px]" />
              <button 
@@ -148,12 +159,14 @@ export default function StoryListPage() {
               <Loader2 className="animate-spin mb-3" size={24} />
               <p className="text-[9px] font-bold tracking-widest">同步中...</p>
             </div>
-          ) : stories.length === 0 ? (
+          ) : visibleStories.length === 0 ? (
             <div className="text-center py-12 bg-white border border-dashed border-slate-200 rounded-[24px]">
-              <p className="text-slate-400 font-bold text-xs">空空如也</p>
+              <p className="text-slate-400 font-bold text-xs" role="status">
+                {searchQuery ? "没有找到匹配的故事" : "空空如也"}
+              </p>
             </div>
           ) : (
-            stories.map((story) => {
+            visibleStories.map((story) => {
               const episodeCount = story.raw_data?.chapters?.length || story.raw_data?.episodes?.length || 0;
               return (
                 <div 

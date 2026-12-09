@@ -410,24 +410,24 @@ export default function StorySkillsAdmin() {
     window.setTimeout(() => setNotice(null), 4000);
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const { data, error } = await supabase
+  const load = useCallback(() => {
+    void supabase
       .from("story_skills")
       .select("*")
       .order("sort_order", { ascending: true })
-      .order("code", { ascending: true });
-    setLoading(false);
-    if (error) {
-      setLoadError(
-        /does not exist|schema cache|relation/i.test(error.message || "")
-          ? "写法库还没建好：请先在 Supabase 里执行 supabase/43_story_skills.sql"
-          : `读取失败：${error.message}`
-      );
-      return;
-    }
-    setLoadError("");
-    setSkills((data || []) as StorySkill[]);
+      .order("code", { ascending: true }).then(({ data, error }) => {
+      setLoading(false);
+      if (error) {
+        setLoadError(
+          /does not exist|schema cache|relation/i.test(error.message || "")
+            ? "写法库还没建好：请先在 Supabase 里执行 supabase/43_story_skills.sql"
+            : `读取失败：${error.message}`
+        );
+        return;
+      }
+      setLoadError("");
+      setSkills((data || []) as StorySkill[]);
+    });
   }, []);
 
   useEffect(() => {

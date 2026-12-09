@@ -1,3 +1,4 @@
+import { notifyFrontendRevalidate } from '@/lib/revalidateFrontend'
 import type { NextRequest } from 'next/server'
 import { getSupabaseAdminClient } from '@/lib/supabaseAdmin'
 import { SITE_URL, pushPublishedRows, pushUrls, type PushResult } from '@/lib/indexPush'
@@ -108,6 +109,7 @@ async function publishDue(client: any, table: TableName, dry: boolean): Promise<
     ]
 
     let done = false
+    let changed = false
     let lastError = 'unknown'
 
     for (const payload of candidates) {
@@ -117,10 +119,12 @@ async function publishDue(client: any, table: TableName, dry: boolean): Promise<
         // 二次校验：并发或重复调用时，已经翻过的行不会被再次写入
         .eq('id', row.id)
         .eq('status', 'scheduled')
+        .eq('scheduled_at', publishedAt)
         .select('id')
 
       if (!res.error) {
         done = true
+        changed = Boolean(res.data?.length)
         break
       }
 
@@ -128,8 +132,16 @@ async function publishDue(client: any, table: TableName, dry: boolean): Promise<
       if (!missingColumn(lastError, table)) break
     }
 
-    if (done) published.push(row.id)
-    else failed.push({ id: row.id, error: lastError })
+    if (changed) published.push(row.id)
+    if (!done) {
+      failed.push({ id: row.id, error: lastError })
+      const recorded = await client.from(table)
+        .update({ publish_error: '自动发布失败。请检查内容后重新安排。' })
+        .eq('id', row.id).eq('status', 'scheduled').eq('scheduled_at', publishedAt)
+      if (recorded.error && !missingColumn(recorded.error.message, table)) {
+        console.error('[cron-publish] failed to record publish error', table, row.id, recorded.error.message)
+      }
+    }
   }
 
   return { table, ok: true, published, failed }
@@ -161,7 +173,11 @@ async function run(req: NextRequest, dry: boolean) {
     quizzes: results.find((r) => r.table === 'quizzes')?.published?.length ?? 0,
   }
 
-  const errors = results.filter((r) => !r.ok).map((r) => ({ table: r.table, error: r.error }))
+  const errors: Array<{ table: TableName; id?: string; error?: string }> = []
+  for (const result of results) {
+    if (!result.ok) errors.push({ table: result.table, error: result.error })
+    for (const failure of result.failed ?? []) errors.push({ table: result.table, ...failure })
+  }
   const total = updated.articles + updated.stories + updated.quizzes
 
   if (total > 0 || errors.length > 0) {
@@ -176,6 +192,7 @@ async function run(req: NextRequest, dry: boolean) {
    *
    * 同时也推三个列表页：新内容会出现在列表顶部，页面本身确实变了。
    */
+  if (!dry && total > 0) await notifyFrontendRevalidate('scheduled-publication')
   let indexnow: PushResult | null = null
   if (!dry && total > 0) {
     try {
@@ -248,7 +265,7 @@ async function run(req: NextRequest, dry: boolean) {
     errors,
     indexnow,
     telegram,
-  })
+  }, { status: errors.length ? 502 : 200 })
 }
 
 /**

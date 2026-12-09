@@ -1,3 +1,4 @@
+import { notifyFrontendRevalidate } from '@/lib/revalidateFrontend'
 import type { NextRequest } from 'next/server'
 import { requireAdmin } from '@/lib/aiGemini'
 import { getSupabaseAdminClient, getSupabaseWriteClient } from '@/lib/supabaseAdmin'
@@ -179,6 +180,7 @@ export async function POST(req: NextRequest) {
   const result = await writeWithColumnFallback(write.client, slot, patch, notes)
   if (!result.ok) return json({ ok: false, error: result.error, warnings }, 502)
 
+  await notifyFrontendRevalidate('ads-update')
   return json({
     ok: true,
     via: write.via,
