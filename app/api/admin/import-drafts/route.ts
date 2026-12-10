@@ -11,12 +11,22 @@ export async function GET(request: NextRequest) {
   const client = await authorizeContentAdmin(request)
   if (client instanceof Response) return client
   const trash = request.nextUrl.searchParams.get('trash') === '1'
+  const params = request.nextUrl.searchParams
+  const id = params.get('id')
+  const selection = params.get('summary') === '1' ? 'id,type,title,updated_at' : fields
   const table = client.from('admin_import_drafts')
-  const query = table.select(fields)
+  const query = table.select(selection)
+  if (id) query.eq('id', id)
   if (trash) query.not('archived_at', 'is', null)
   else query.is('archived_at', null)
   let { data, error } = await query.order('updated_at', { ascending: false })
-  if (!trash && error?.code === '42703') ({ data, error } = await table.select(fields).order('updated_at', { ascending: false }))
+  if (!trash && error?.code === '42703') {
+    const fallback = table.select(selection)
+    if (id) fallback.eq('id', id)
+    const result = await fallback.order('updated_at', { ascending: false })
+    data = result.data
+    error = result.error
+  }
   return error ? unavailable(error) : Response.json({ drafts: data }, { headers: { 'Cache-Control': 'no-store' } })
 }
 

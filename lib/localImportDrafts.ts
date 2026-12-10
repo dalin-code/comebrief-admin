@@ -21,6 +21,8 @@ export function removeVerifiedLocalDraft(draft: ImportDraft) {
   else localStorage.removeItem(storageKey)
 }
 
-export function importDraftRow(draft: ImportDraft): QueueItem {
-  return { id: draft.id, type: draft.type, title: draft.title, status: 'draft', published_at: null, scheduled_at: null }
+export type ImportDraftSummary = Pick<ImportDraft, 'id' | 'type' | 'title' | 'updated_at'>
+
+export function importDraftRow(draft: ImportDraftSummary): QueueItem {
+  return { id: draft.id, type: draft.type, title: draft.title, updated_at: draft.updated_at, status: 'draft', published_at: null, scheduled_at: null }
 }

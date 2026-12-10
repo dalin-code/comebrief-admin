@@ -16,6 +16,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
+import { requestImportDrafts } from '@/lib/adminContentClient'
+import type { ImportDraft, ImportDraftSummary } from '@/lib/localImportDrafts'
+import { isQueuePreview } from '@/lib/publishQueue'
 import { useRouter } from 'next/navigation'
 import { AlertTriangle, ArrowUpRight, BrainCircuit, Loader2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
@@ -56,8 +60,14 @@ const TABS: Array<{ id: StudioScreen; label: string; sub: string }> = [
   { id: 'front', label: '前台', sub: 'preview' },
 ]
 
+const MarkdownDraft = dynamic(() => import('@/app/admin/_components/MarkdownDraft').then(module => module.MarkdownDraft))
+
 export default function QuizStudioPage() {
   const router = useRouter()
+  const [imports, setImports] = useState<ImportDraftSummary[]>([])
+  const [importError, setImportError] = useState('')
+  const [activeDraft, setActiveDraft] = useState<ImportDraft | null>(null)
+  const [openingDraft, setOpeningDraft] = useState('')
   const [rows, setRows] = useState<QuizRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -89,10 +99,16 @@ export default function QuizStudioPage() {
       if (!silent) setLoading(true)
       setError(null)
       try {
-        const { data, error: fetchError } = await supabase
+        const importsRequest = isQueuePreview ? Promise.resolve({ drafts: [] }) : requestImportDrafts(undefined, '?summary=1')
+        const [query, imported] = await Promise.all([supabase
           .from('quizzes')
           .select('*')
-          .order('created_at', { ascending: false })
+          .order('created_at', { ascending: false }),
+          importsRequest.catch(() => null),
+        ])
+        const { data, error: fetchError } = query
+        setImports(imported?.drafts ?? [])
+        setImportError(imported ? '' : '云端草稿读取失败，草稿数量可能不完整。')
 
         if (fetchError) throw fetchError
 
@@ -113,6 +129,22 @@ export default function QuizStudioPage() {
   useEffect(() => {
     fetchQuizzes()
   }, [fetchQuizzes])
+
+  const quizIds = new Set(rows.map(row => row.id))
+  const cloudDrafts = imports.filter(draft => draft.type === 'quizzes' && !quizIds.has(draft.id.replace(/^local-/, '')))
+
+  async function openCloudDraft(id: string) {
+    setOpeningDraft(id)
+    try {
+      const { drafts }: { drafts: ImportDraft[] } = await requestImportDrafts(undefined, '?' + new URLSearchParams({ id }))
+      if (!drafts[0]) throw new Error('这份草稿已移除，请刷新列表。')
+      setActiveDraft(drafts[0])
+    } catch (cause) {
+      notify('error', cause instanceof Error ? cause.message : '打开草稿失败。')
+    } finally {
+      setOpeningDraft('')
+    }
+  }
 
   const detailRow = useMemo(
     () => (detailId ? rows.find((row) => row.id === detailId) || null : null),
@@ -135,7 +167,7 @@ export default function QuizStudioPage() {
   const detailStatus = detailRow ? effectiveStatus(detailRow) : 'draft'
 
   const tabBadge = (id: StudioScreen): string | null => {
-    if (id === 'list') return String(rows.length)
+    if (id === 'list') return String(rows.length + cloudDrafts.length)
     if (id === 'matrix') return String(axesCount)
     if (id === 'checks') return blockerCount ? String(blockerCount) : null
     if (id === 'taxonomy') return String(topicCount)
@@ -433,6 +465,10 @@ export default function QuizStudioPage() {
             rows={rows}
             loading={loading}
             error={error}
+            cloudDrafts={cloudDrafts}
+            importError={importError}
+            openingDraft={openingDraft}
+            onOpenCloudDraft={openCloudDraft}
             initialTopic={listTopic}
             busyId={busyId}
             actions={actions}
@@ -478,6 +514,10 @@ export default function QuizStudioPage() {
           busy={Boolean(detailRow && busyId === detailRow.id)}
           onClose={() => setDetailId(null)}
         />
+
+        {activeDraft && <MarkdownDraft key={activeDraft.id} draft={activeDraft}
+          onClose={() => { setActiveDraft(null); void fetchQuizzes(true) }}
+          onSave={async draft => { await requestImportDrafts(draft); setActiveDraft(null); await fetchQuizzes(true) }} />}
 
         <Toast toast={toast} />
       </div>

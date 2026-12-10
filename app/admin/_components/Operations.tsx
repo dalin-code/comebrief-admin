@@ -4,8 +4,8 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, FileText, FolderOpen, Images, Plus, Search, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ContentAdminPermissionError, loadContentItems, requestImportDrafts, requestQueue } from '@/lib/adminContentClient'
-import type { ImportDraft } from '@/lib/localImportDrafts'
+import { ContentAdminPermissionError, loadContentItems, requestImportDrafts, requestQueue, scheduleImportDraft } from '@/lib/adminContentClient'
+import { importDraftRow, type ImportDraft, type ImportDraftSummary } from '@/lib/localImportDrafts'
 import {
   contentTypes, dayFormat, isQueuePreview, queueItemTime as itemTime, queueState, stateLabels, timeFormat,
   type ContentType, type QueueItem,
@@ -27,9 +27,15 @@ const CoverBatch = dynamic(() => import('./CoverBatch').then(module => module.Co
   loading: () => <p role="status" className="text-sm text-slate-600">正在打开封面工具…</p>,
 })
 
+const MarkdownDraft = dynamic(() => import('./MarkdownDraft').then(module => module.MarkdownDraft))
+
 export function Operations({ view }: { view: 'workbench' | 'queue' }) {
   const [items, setItems] = useState<QueueItem[] | null>(null)
   const [error, setError] = useState<{ message: string; forbidden: boolean } | null>(null)
+  const [cloudDrafts, setCloudDrafts] = useState<ImportDraftSummary[]>([])
+  const [draftError, setDraftError] = useState('')
+  const [activeDraft, setActiveDraft] = useState<ImportDraft | null>(null)
+  const [openingDraft, setOpeningDraft] = useState('')
   const [notice, setNotice] = useState('')
   const [coverBatch, setCoverBatch] = useState<{ type: 'quizzes' | 'stories'; drafts: ImportDraft[] } | null>(null)
   const [loadingCovers, setLoadingCovers] = useState(false)
@@ -54,7 +60,14 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
   async function load() {
     setError(null)
     try {
-      setItems(await loadContentItems())
+      const [queue, imported] = await Promise.allSettled([
+        loadContentItems(),
+        isQueuePreview ? Promise.resolve({ drafts: [] }) : requestImportDrafts(undefined, '?summary=1'),
+      ])
+      if (queue.status === 'rejected') throw queue.reason
+      setItems(queue.value)
+      setCloudDrafts(imported.status === 'fulfilled' ? imported.value.drafts : [])
+      setDraftError(imported.status === 'rejected' ? '云端草稿读取失败，草稿列表和数量可能不完整。' : '')
     } catch (cause) {
       setError({
         message: cause instanceof Error ? cause.message : '读取失败',
@@ -71,21 +84,39 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
   }, [])
 
   const today = dayFormat.format(now)
-  const rows = items || []
+  const queueRows = items || []
+  const queueIds = new Set(queueRows.map(row => `${row.type}:${row.id}`))
+  const pendingImports = cloudDrafts.filter(draft => !queueIds.has(`${draft.type}:${draft.id.replace(/^local-/, '')}`))
+  const importedIds = new Set(pendingImports.map(draft => draft.id))
+  const rows = [...pendingImports.map(importDraftRow), ...queueRows]
+
+  async function openImportedDraft(id: string) {
+    setDraftError('')
+    setOpeningDraft(id)
+    try {
+      const { drafts }: { drafts: ImportDraft[] } = await requestImportDrafts(undefined, '?' + new URLSearchParams({ id }))
+      if (!drafts[0]) throw new Error('这份草稿已移除，请刷新列表。')
+      setActiveDraft(drafts[0])
+    } catch (cause) {
+      setDraftError(cause instanceof Error ? cause.message : '打开云端草稿失败。')
+    } finally {
+      setOpeningDraft('')
+    }
+  }
   const coverType = type === 'quizzes' || type === 'stories' ? type : null
 
   async function openCovers(kind: 'quizzes' | 'stories') {
     setLoadingCovers(true)
     setCoverNotice('')
     const matches = (title: string) => title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-    const existing = rows.flatMap(item => item.status === 'draft' && item.type === kind && item.updated_at && matches(item.title)
+    const existing = queueRows.flatMap(item => item.status === 'draft' && item.type === kind && item.updated_at && matches(item.title)
       ? [{ id: item.id, type: kind, title: item.title, updated_at: item.updated_at, body: '' }]
       : [])
     let imported: ImportDraft[] = []
     let message = ''
     try {
       const { drafts }: { drafts: ImportDraft[] } = await requestImportDrafts()
-      const scheduledIds = new Set(rows.filter(row => row.type === kind).map(row => row.id))
+      const scheduledIds = new Set(queueRows.filter(row => row.type === kind).map(row => row.id))
       imported = drafts.filter(draft => draft.type === kind && draft.updated_at && matches(draft.title)
         && !scheduledIds.has(draft.id.replace(/^local-/, '')))
     } catch {
@@ -150,6 +181,15 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
     setBusy(true)
     setFormError('')
     try {
+      if (importedIds.has(selected.id)) {
+        if (!selected.updated_at || !time) throw new Error('请刷新草稿并选择发布时间。')
+        await scheduleImportDraft(selected.id, selected.updated_at, time.toISOString())
+        setCloudDrafts(current => current.filter(draft => draft.id !== selected.id))
+        setSelected(null)
+        setNotice('发布时间已保存。')
+        await load()
+        return
+      }
       const body = {
         type: selected.type, id: selected.id, status: selected.status,
         previousTime: selected.scheduled_at ?? null, time: time?.toISOString() ?? null,
@@ -157,7 +197,7 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
       const update = isQueuePreview
         ? { status: remove ? 'draft' : 'scheduled', scheduled_at: body.time, publish_error: null }
         : await requestQueue(body)
-      const next = rows.map(row => row.type === selected.type && row.id === selected.id ? { ...row, ...update } : row)
+      const next = queueRows.map(row => row.type === selected.type && row.id === selected.id ? { ...row, ...update } : row)
       if (isQueuePreview) sessionStorage.setItem('comebrief-queue-preview', JSON.stringify(next))
       setItems(next)
       setSelected(null)
@@ -188,9 +228,11 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
             {item.publish_error && state === 'failed' && <p className="mt-1 break-words text-xs text-rose-700">{item.publish_error}</p>}
           </div>
           <span className="text-xs text-slate-500">{contentTypes[item.type].label}</span>
-          <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${badge[state]}`}>{stateLabels[state]}</span>
+          <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${badge[state]}`}>{importedIds.has(item.id) ? '云端草稿' : stateLabels[state]}</span>
           {actions && <>
-            {!isQueuePreview && <Link className={button} href={`${contentTypes[item.type].editor}?id=${encodeURIComponent(item.id)}`}>编辑</Link>}
+            {importedIds.has(item.id)
+              ? <button className={button} disabled={Boolean(openingDraft)} onClick={() => void openImportedDraft(item.id)}>{openingDraft === item.id ? '打开中…' : '编辑'}</button>
+              : !isQueuePreview && <Link className={button} href={`${contentTypes[item.type].editor}?id=${encodeURIComponent(item.id)}`}>编辑</Link>}
             {(item.status === 'scheduled' || item.status === 'draft') && <button className={button} onClick={() => editSlot(item)}>{item.status === 'draft' ? '安排发布' : '调整排期'}</button>}
           </>}
         </li>
@@ -237,6 +279,7 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
         </div>
       </section>
       : <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error.message}<button className={button} onClick={() => void load()}>重试</button></div>)}
+    {draftError && <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{draftError}<button className={button} onClick={() => void load()}>刷新</button></div>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {items === null && !error && <p role="status" className="py-8 text-sm text-slate-500">正在读取内容…</p>}
     {items !== null && view === 'workbench' && <>
@@ -309,6 +352,9 @@ export function Operations({ view }: { view: 'workbench' | 'queue' }) {
         {renderRows(group, true)}
       </section>) : <section className={panel}>{renderRows([], true)}</section>}
     </>}
+    {activeDraft && <MarkdownDraft key={activeDraft.id} draft={activeDraft}
+      onClose={() => { setActiveDraft(null); void load() }}
+      onSave={async draft => { await requestImportDrafts(draft); setActiveDraft(null); await load() }} />}
     {coverBatch && <CoverBatch type={coverBatch.type} drafts={coverBatch.drafts} onClose={() => setCoverBatch(null)} onScheduled={() => void load()}
       onViewScheduled={ids => {
         setBatchIds(new Set(ids))

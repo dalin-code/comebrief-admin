@@ -1,5 +1,7 @@
 'use client'
 
+import type { ImportDraftSummary } from '@/lib/localImportDrafts'
+
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import {
@@ -44,6 +46,10 @@ export default function QuizStudioList({
   rows,
   loading,
   error,
+  cloudDrafts,
+  importError,
+  openingDraft,
+  onOpenCloudDraft,
   initialTopic = 'all',
   busyId = null,
   actions,
@@ -53,6 +59,10 @@ export default function QuizStudioList({
   rows: QuizRow[]
   loading: boolean
   error: string | null
+  cloudDrafts: ImportDraftSummary[]
+  importError: string
+  openingDraft: string
+  onOpenCloudDraft: (id: string) => void
   initialTopic?: string
   busyId?: string | null
   actions: QuizStudioActions
@@ -94,7 +104,10 @@ export default function QuizStudioList({
   }, [rows, topic, status, query, sortByHealth, healthMap])
 
   const published = rows.filter((row) => statusOf(row) === 'published').length
-  const drafts = rows.filter((row) => statusOf(row) === 'draft').length
+  const drafts = rows.filter((row) => statusOf(row) === 'draft').length + cloudDrafts.length
+  const visibleCloudDrafts = topic === 'all' && (status === 'all' || status === 'draft')
+    ? cloudDrafts.filter(draft => draft.title.toLowerCase().includes(query.trim().toLowerCase()))
+    : []
   const blockers = Array.from(healthMap.values()).reduce(
     (sum, health) => sum + health.blockers.length,
     0
@@ -102,13 +115,14 @@ export default function QuizStudioList({
 
   return (
     <div className="space-y-6">
+      {importError && <p role="alert" className="text-sm text-amber-800">{importError}</p>}
       <StudioHead
         title={
           <>
             Quizzes<span className="text-[#FF6B3D]">.</span>
           </>
         }
-        sub={`${rows.length} 条测验 · ${topics.length} 个主题 · ${published} 已发布 / ${drafts} 草稿 · ${blockers} 个 blocker`}
+        sub={`${rows.length + cloudDrafts.length} 条测验 · ${topics.length} 个主题 · ${published} 已发布 / ${drafts} 草稿 · ${blockers} 个 blocker`}
         actions={
           <>
             <button
@@ -139,7 +153,7 @@ export default function QuizStudioList({
         <div className="flex flex-wrap items-center gap-1">
           <Pill active={topic === 'all'} onClick={() => setTopic('all')}>
             全部
-            <span className="ml-2 tabular-nums opacity-40">{rows.length}</span>
+            <span className="ml-2 tabular-nums opacity-40">{rows.length + cloudDrafts.length}</span>
           </Pill>
           {topics.map((item) => (
             <Pill
@@ -211,7 +225,7 @@ export default function QuizStudioList({
               重试
             </button>
           </div>
-        ) : rows.length === 0 ? (
+        ) : rows.length === 0 && cloudDrafts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
             <Inbox size={38} className="text-slate-200" />
             <p className="mt-4 text-sm font-bold text-slate-400">数据库里还没有测验</p>
@@ -244,6 +258,16 @@ export default function QuizStudioList({
             </div>
 
             <div className="divide-y divide-slate-50">
+              {visibleCloudDrafts.map(draft => (
+                <div key={draft.id} className="flex flex-wrap items-center gap-4 px-7 py-5">
+                  <span className="min-w-0 flex-1 break-words text-sm font-bold text-slate-900">{draft.title}</span>
+                  <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">云端草稿</span>
+                  <button type="button" className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    disabled={Boolean(openingDraft)} onClick={() => onOpenCloudDraft(draft.id)}>
+                    {openingDraft === draft.id ? '打开中…' : '编辑'}
+                  </button>
+                </div>
+              ))}
               {visible.map((row) => {
                 const health = healthMap.get(row.id) || quizHealth(row)
                 const categories = quizCategories({
@@ -344,7 +368,7 @@ export default function QuizStudioList({
               })}
             </div>
 
-            {visible.length === 0 ? (
+            {visible.length === 0 && visibleCloudDrafts.length === 0 ? (
               <div className="px-7 py-16 text-center text-xs font-semibold text-slate-300">
                 没有匹配的测验，换个关键词或筛选条件
               </div>
