@@ -8,10 +8,10 @@ export async function authorizeContentAdmin(request: NextRequest) {
   const auth = await requireAdmin(request)
   if (auth.ok === false) return auth.response
   const adminIds = (process.env.QUEUE_ADMIN_USER_IDS || '').split(',').map(id => id.trim()).filter(Boolean)
-  if (!adminIds.length) {
-    return Response.json({ error: '后台尚未配置发布与草稿管理账号', code: 'CONTENT_ADMIN_UNCONFIGURED' }, { status: 503 })
-  }
-  if (!adminIds.includes(auth.userId)) {
+  // Keep the deployment allowlist authoritative when configured. Otherwise,
+  // use the server-managed Supabase app metadata from the verified user.
+  const allowed = adminIds.length ? adminIds.includes(auth.userId) : auth.canManageContent
+  if (!allowed) {
     return Response.json({ error: '当前账号未开通发布与草稿管理权限' }, { status: 403 })
   }
   const admin = getSupabaseAdminClient()

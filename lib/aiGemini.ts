@@ -336,7 +336,7 @@ export const logProviderError = (
  */
 export async function requireAdmin(
   req: NextRequest
-): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+): Promise<{ ok: true; userId: string; canManageContent: boolean } | { ok: false; response: Response }> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   if (!supabaseUrl || !anonKey) {
@@ -358,7 +358,13 @@ export async function requireAdmin(
   // 连不上 Supabase 属于「暂时性失败」，重试一次再判死 —— 网络抖一下就把站长的稿子卡住太亏
   for (let attempt = 0; attempt < 2; attempt++) {
     const { data, error } = await authClient.auth.getUser(token)
-    if (!error && data?.user) return { ok: true, userId: data.user.id }
+    if (!error && data?.user) {
+      return {
+        ok: true,
+        userId: data.user.id,
+        canManageContent: data.user.app_metadata?.comebrief_content_admin === true,
+      }
+    }
 
     // AuthRetryableFetchError（status 0）= 压根没跟 Supabase 说上话，不是票有问题
     const isNetwork = error?.name === 'AuthRetryableFetchError' || error?.status === 0
