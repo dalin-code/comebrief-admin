@@ -129,6 +129,7 @@ function PublisherStudioContent() {
 
       const { error } = await supabase.from('stories').insert(insertPayload);
       if (error) throw error;
+      await notifyRevalidate();
 
       // 🚀 核心修复：更新状态时直接重置索引，确保不会越界
       setCurrentChapterIndex(0);
@@ -224,6 +225,7 @@ function PublisherStudioContent() {
     setIsSaving(true);
     try {
       const result = await writeStoryRow(payload);
+      if (result.ok && editId) await notifyRevalidate();
       if (!result.ok) throw result.error || new Error('save failed');
 
       setStoryData(nextData);

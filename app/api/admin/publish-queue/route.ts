@@ -136,5 +136,6 @@ export async function PATCH(request: NextRequest) {
     return Response.json({ error: '保存排期失败，请重试' }, { status: 502 })
   }
   if (!result.data) return Response.json({ error: '这条内容的状态已变化，请刷新后再试' }, { status: 409 })
+  await notifyFrontendRevalidate('publish-queue-schedule')
   return Response.json({ status, scheduled_at, publish_error: null })
 }

@@ -11,6 +11,7 @@
  * 失败一律返回 `{ error }`，不 throw —— 调用方负责 toast 给用户看。
  */
 
+import { notifyRevalidate } from '@/app/admin/_components/growth/actions'
 import { supabase } from './supabase'
 import { missingColumnFrom, type QuizRow } from './quizStudio'
 
@@ -53,6 +54,7 @@ export async function updateQuizRow(
     patch
   )
   if (result.error) return { error: result.error }
+  if (result.data) await notifyRevalidate()
   return { row: (result.data || undefined) as QuizRow | undefined }
 }
 
@@ -75,5 +77,7 @@ export async function insertQuizRow(
 export async function deleteQuizRow(id: string): Promise<Result> {
   if (!id) return { error: '缺少测验 id' }
   const { error } = await supabase.from('quizzes').delete().eq('id', id)
-  return error ? { error: error.message } : {}
+  if (error) return { error: error.message }
+  await notifyRevalidate()
+  return {}
 }

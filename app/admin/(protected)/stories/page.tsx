@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyRevalidate } from '@/app/admin/_components/growth/actions';
 import React, { useState, useEffect } from "react";
 import { 
   Plus, Search, BookOpen, Eye, Edit3, Trash2, 
@@ -89,6 +90,7 @@ export default function StoryListPage() {
       const { error } = await supabase.from("stories").delete().eq("id", id);
       if (error) throw error;
       
+      await notifyRevalidate();
       alert("删除成功");
       // 立即更新本地状态，不需要等 loadStories，用户体验更丝滑
       setStories(prev => prev.filter(s => s.id !== id));

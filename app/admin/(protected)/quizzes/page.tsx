@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyRevalidate } from '@/app/admin/_components/growth/actions';
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { 
   Edit3, Trash2, Plus, 
@@ -98,7 +99,10 @@ export default function QuizListPage() {
   const handleDelete = async (id: string) => {
     if (!confirm("Confirm to delete this quiz?")) return;
     const { error } = await supabase.from('quizzes').delete().eq('id', id);
-    if (!error) fetchQuizzes(true);
+    if (!error) {
+      await notifyRevalidate();
+      fetchQuizzes(true);
+    }
   };
 
   // 🚀 主推位切换。
